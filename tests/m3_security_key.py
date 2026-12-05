@@ -23,8 +23,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-SDK = ROOT / "Client Bibiliothek/paket/m3/0.9.0-rc.1"
-DRIVER = ROOT / "Client Bibiliothek/beispiel/hotstone-sk-client.py"
+SDK = ROOT / "client/packages/m3/0.9.0-rc.1"
+DRIVER = ROOT / "client/examples/hotstone-sk-client.py"
 spec = importlib.util.spec_from_file_location("sk_client", DRIVER)
 client = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(client)
@@ -205,7 +205,7 @@ def main(args):
                     listener.bind(("127.0.0.1", 0))
                     listener.listen(1)
                     listener.settimeout(8)
-                    cmd = [sys.executable, "-B", str(sdk / "beispiel/hotstone-sk-client.py"),
+                    cmd = [sys.executable, "-B", str(sdk / "examples/hotstone-sk-client.py"),
                            "--library", str(sdk / "lib/libsshhs_client.so"), "--user", user,
                            "--port", str(listener.getsockname()[1]), "--host-key", str(work / "host.pub"),
                            "--public-key", str(work / "uv.pub"), "--require-uv", "127.0.0.1", "p51"]

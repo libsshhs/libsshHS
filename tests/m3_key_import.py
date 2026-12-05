@@ -107,8 +107,8 @@ def main():
                                       ("othercipher", "fixture", ["-Z", "aes256-cbc"])]:
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-a", "5", "-N", password,
                             *extra, "-f", name], cwd=work, check=True, timeout=10)
-        for role, folder in [("client", "Client Bibiliothek"), ("server", "Server Bibliothek")]:
-            sdk = current_sdk(folder)
+        for role in ("client", "server"):
+            sdk = current_sdk(role)
             if os.name == "nt":
                 path = (args.libdir or sdk / "windows-x64/bin") / f"sshhs_{role}.dll"
             else:

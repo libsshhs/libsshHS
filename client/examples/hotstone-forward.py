@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 api = runpy.run_path(str(HERE / "hotstone-sk-client.py"))
 module = HERE / "forward_endpoints.py"
 if not module.is_file():
-    module = HERE.parents[1] / "Server Bibliothek/beispiel/forward_endpoints.py"
+    module = HERE.parents[1] / "server/examples/forward_endpoints.py"
 SelectedEndpoint = runpy.run_path(str(module))["SelectedEndpoint"]
 
 

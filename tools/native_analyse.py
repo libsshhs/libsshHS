@@ -18,9 +18,9 @@ def main():
     if not tidy or not cppcheck:
         sys.exit("Install clang-tidy and cppcheck, or set CLANG_TIDY and CPPCHECK to their paths.")
 
-    folders = [ROOT / "kern", ROOT / "tests"]
+    folders = [ROOT / "core", ROOT / "tests"]
     for role in ROLES.values():
-        folders.extend([role / "beispiel", role / "vergleich"])
+        folders.extend([role / "examples", role / "comparison"])
     sources = sorted(p.relative_to(ROOT) for d in folders for p in d.iterdir() if p.suffix in (".c", ".cpp"))
     corpus = Path("tests/sanitizers/driver.cpp")
     openssl = os.environ.get("OPENSSL_INCLUDE_DIR")

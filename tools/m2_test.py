@@ -13,7 +13,6 @@ import tempfile
 import threading
 from pathlib import Path
 
-from m0 import sdk_milestone
 from m1_test import generate, process, require
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,14 +49,18 @@ def main():
     plat = "windows-x64" if opt.windows else "linux-x64"
 
     def role(name):
-        folder = "Client Bibiliothek" if name == "client" else "Server Bibliothek"
-        milestone = sdk_milestone(opt.sdk_version) if opt.sdk_version else "m2"
-        sdk = base / name if opt.bundle else base / folder / "paket" / milestone / plat
-        return (
-            sdk
-            / ("bin" if opt.windows else "beispiel")
-            / (name + (".exe" if opt.windows else ""))
-        )
+        if opt.bundle:
+            sdk = base / name
+            examples = sdk / "examples"
+            if not examples.is_dir():
+                examples = sdk / "beispiel"
+        else:
+            from m0 import sdk_milestone
+
+            milestone = sdk_milestone(opt.sdk_version) if opt.sdk_version else "m2"
+            sdk = base / name / "packages" / milestone / plat
+            examples = sdk / "examples"
+        return (sdk / "bin" if opt.windows else examples) / (name + (".exe" if opt.windows else ""))
 
     client, server = role("client"), role("server")
     helper = base / "m1_sshd.py" if opt.bundle else ROOT / "tests/m1_sshd.py"

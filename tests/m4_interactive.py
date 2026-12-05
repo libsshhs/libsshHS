@@ -29,7 +29,7 @@ def completion_cases(work, app, client_library, key, host_public):
     from cryptography.hazmat.primitives import serialization
     win = os.name == "nt"
     server = sdk("server", win)
-    entry = server / ("bin" if win else "beispiel") / "hotstone-testserver.py"
+    entry = server / ("bin" if win else "examples") / "hotstone-testserver.py"
     driver = runpy.run_path(str(entry))
     lib = driver["load_api"](server / ("bin/sshhs_server.dll" if win else "lib/libsshhs_server.so"))
     lib.libsshHS_server_set_session_handler.argtypes = [C.c_void_p, C.c_uint32]
@@ -191,7 +191,7 @@ def reference_client(work, windows):
     library = sdkdir / ("bin/sshhs_client.dll" if windows else "lib/libsshhs_client.so")
     path = winpath if windows else str
     cmd = ["python.exe" if windows else sys.executable, "-B", path(Path(__file__).resolve()), "--worker",
-           path(work), user, path(library), path(sdkdir / "beispiel/hotstone-session.py")]
+           path(work), user, path(library), path(sdkdir / "examples/hotstone-session.py")]
     with (work / "sshd.log").open("wb") as log, child(
         ["/usr/sbin/sshd", "-i", "-e", "-f", str(conf)], stdin=sp.PIPE, stdout=sp.PIPE, stderr=log
     ) as daemon:
@@ -272,7 +272,7 @@ def reference_server(work, windows):
     path = winpath if windows else str
     python = "python.exe" if windows else sys.executable
     directory = sdk("server", windows)
-    driver = directory / ("bin" if windows else "beispiel") / "hotstone-testserver.py"
+    driver = directory / ("bin" if windows else "examples") / "hotstone-testserver.py"
     library = directory / ("bin/sshhs_server.dll" if windows else "lib/libsshhs_server.so")
     port = sp.check_output([python, "-c", "import socket; s=socket.socket(); s.bind(('127.0.0.1',0)); print(s.getsockname()[1])"],
                            text=True).strip()
@@ -291,7 +291,7 @@ def reference_server(work, windows):
         with listening(pinned, work):
             parallel_server(base, address, work)
         client = sdk("client", windows)
-        example = [python, "-B", path(client / "beispiel/hotstone-session.py"), "--library",
+        example = [python, "-B", path(client / "examples/hotstone-session.py"), "--library",
                    path(client / ("bin/sshhs_client.dll" if windows else "lib/libsshhs_client.so")),
                    "--user", "hotstone", "--identity", path(work / "user"), "--host-key",
                    path(work / "host.pub"), "--port", port]

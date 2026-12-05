@@ -12,17 +12,17 @@ from debian_pakete import DOCS, ROOT, soname_packages
 
 def audit_sources(work, version):
     """Freeze the files that implement the ABI, the build and its local tests."""
-    roots = [ROOT / "include", ROOT / "kern", ROOT / "tests", ROOT/"werkzeuge"]
+    roots = [ROOT / "include", ROOT / "core", ROOT / "tests", ROOT/"tools"]
     files = {ROOT/n for n in ("Cargo.toml","Cargo.lock","LICENSE")}
     for crate in m0.ROLES.values():
         files.update((crate/"Cargo.toml",crate/"build.rs"))
-        roots.extend(crate/n for n in ("src","beispiel","vergleich"))
+        roots.extend(crate/n for n in ("src","examples","comparison"))
     suffixes = {".rs",".c",".h",".cpp",".toml",".py",".sh",".ps1"}
     for folder in roots:
         files.update(p for p in folder.rglob("*") if p.is_file() and p.suffix in suffixes)
-    files.update((ROOT/"kern/tests").glob("*.txt"))
-    files.update(p for p in (ROOT/"docs/lizenzen").rglob("*") if p.is_file())
-    parent = work/"quellen"
+    files.update((ROOT/"core/tests").glob("*.txt"))
+    files.update(p for p in (ROOT/"docs/licenses").rglob("*") if p.is_file())
+    parent = work/"sources"
     parent.mkdir()
     archive = parent/f"libsshHS-{version}-Pruefquellen.zip"
     entries = [(p.relative_to(ROOT).as_posix(),p.read_bytes()) for p in sorted(files)]
@@ -63,7 +63,7 @@ def main():
             assert check.testzip() is None
         m0.publish(manifest.parent, ROOT/"output/sdk"/version)
         m0.publish(delivery, DOCS)
-        m0.publish(sources.parent, ROOT/"output"/"pruefung"/version)
+        m0.publish(sources.parent, ROOT/"output"/"verification"/version)
         print(sources.name, hashlib.sha256(sources.read_bytes()).hexdigest())
         print(archive.name, hashlib.sha256(archive.read_bytes()).hexdigest())
         print(manifest.read_text(), end="")

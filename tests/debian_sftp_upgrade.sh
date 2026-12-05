@@ -43,7 +43,7 @@ mount -t tmpfs -o mode=0755,size=4m tmpfs "$tree/run"
 mkdir "$tree/run/sshd"
 ip link set lo up
 install -d -o 65534 -g 65534 -m 0700 "$tree/home/qa"
-mkdir -p "$tree/tmp/qa/tests" "$tree/tmp/qa/werkzeuge"
+mkdir -p "$tree/tmp/qa/tests" "$tree/tmp/qa/tools"
 for folder in tests werkzeuge; do
     mount --bind "$proj/$folder" "$tree/tmp/qa/$folder"
     mount -o remount,bind,ro "$tree/tmp/qa/$folder"
@@ -97,7 +97,7 @@ for role in ("client", "server"):
 feed=$tree/tmp/pkgtest
 mkdir -p "$feed/new" "$feed/lists/partial" "$feed/empty-parts"
 cd "$proj"
-newdeb=$(python3 -B -c 'import sys; sys.path.insert(0,"werkzeuge"); from debian_pakete import deb_version; print(deb_version(sys.argv[1]))' "$version")
+newdeb=$(python3 -B -c 'import sys; sys.path.insert(0,"tools"); from debian_pakete import deb_version; print(deb_version(sys.argv[1]))' "$version")
 python3 -B - "$feed" "$version" "$newdeb" <<'PY'
 import hashlib, sys, zipfile
 from pathlib import Path

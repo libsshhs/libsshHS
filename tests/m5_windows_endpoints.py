@@ -62,7 +62,7 @@ def main():
                        "--listen-tcp" if remote else "--direct-tcp", "127.0.0.1", "0" if remote else str(dest.getsockname()[1])]
                 with listening(cmd, work):
                     client_case(work,False,remote,ssh_port,client/"bin/sshhs_client.dll",
-                                client/"beispiel/hotstone-forward.py","hotstone",dest)
+                                client/"examples/hotstone-forward.py","hotstone",dest)
         unix_native(work/"probe")
         endpoint = runpy.run_path(str(server/"forward_endpoints.py"))["SelectedEndpoint"]
         try:

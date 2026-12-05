@@ -18,7 +18,7 @@ from m5_forward import port, wait_for
 
 def paired_client(work, sock, ssh_port):
     root = sdk("client", False)
-    sample = runpy.run_path(str(root / "beispiel/hotstone-sk-client.py"))
+    sample = runpy.run_path(str(root / "examples/hotstone-sk-client.py"))
     lib = sample["load_api"](root / "lib/libsshhs_client.so.1")
     lib.libsshHS_client_set_exec_channels.argtypes = [C.c_void_p, C.POINTER(C.c_char_p), C.c_size_t, C.c_uint32]
     lib.libsshHS_client_set_agent_forward.argtypes = [C.c_void_p]
@@ -80,7 +80,7 @@ def main():
         (work/"known").write_text("hs-agent " + (work/"host.pub").read_text())
         ssh_port = port()
         root = sdk("server",False)
-        cmd = [sys.executable, "-B", root/"beispiel/hotstone-testserver.py", "--library", root/"lib/libsshhs_server.so.1",
+        cmd = [sys.executable, "-B", root/"examples/hotstone-testserver.py", "--library", root/"lib/libsshhs_server.so.1",
                "--public-key", "user.pub", "--host-key", "host", "--port", str(ssh_port),
                "--completed-connections", "4", "--agent-forward", "--parallel-exec"]
         log = []

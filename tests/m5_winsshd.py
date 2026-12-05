@@ -92,7 +92,7 @@ def main():
                     yield from status(4,handle)
                 try:
                     with socket.create_connection(("127.0.0.1",n),timeout=10) as transport:
-                        worker(work,account,client/"bin/sshhs_client.dll",client/"beispiel/hotstone-sk-client.py",
+                        worker(work,account,client/"bin/sshhs_client.dll",client/"examples/hotstone-sk-client.py",
                                requests=read_fixture(),transport=transport)
                 finally:
                     daemon.wait(timeout=12)

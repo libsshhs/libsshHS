@@ -1,5 +1,5 @@
 [workspace]
-members = ["kern", "Client Bibiliothek", "Server Bibliothek"]
+members = ["core", "client", "server"]
 resolver = "2"
 
 [workspace.package]

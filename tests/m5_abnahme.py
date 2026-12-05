@@ -11,14 +11,14 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "werkzeuge"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import m5_nachweise as evidence
 from m4_sftp_measure import summarize
 from m5_nachweise import OUT, ROOT, sdk_hash
 
 BETA = "0.12.0-beta.2"
 OLD = "0.11.0-dev.4"
-RESULTS = OUT / "Abnahme"
+RESULTS = OUT / "acceptance"
 
 
 def load(path):
@@ -28,7 +28,7 @@ def load(path):
 def delivery():
     with tempfile.TemporaryDirectory(prefix="m5-evidence-") as temp:
         copy = Path(temp) / "m5"
-        shutil.copytree(OUT, copy, ignore=shutil.ignore_patterns("Abnahme"))
+        shutil.copytree(OUT, copy, ignore=shutil.ignore_patterns("acceptance"))
         with patch.object(evidence, "OUT", copy):
             evidence.references()
             evidence.performance()
@@ -41,7 +41,7 @@ def delivery():
 
 def profiles():
     versions = {
-        "3.3.0": (OUT / "Profil-3.3", "8d2b22b7bb7c20c9d84452c9f13408015ec76eb025379cc70335e5315e4378d6"),
+        "3.3.0": (OUT / "profile-3.3", "8d2b22b7bb7c20c9d84452c9f13408015ec76eb025379cc70335e5315e4378d6"),
         "3.9.0": (OUT, "3dad48d4678e0de31f6332cc7674f9d7dd1805f86babf3796f41c2fd879cb812"),
     }
     for version, (previous, expected_hash) in versions.items():
@@ -49,7 +49,7 @@ def profiles():
         assert hashlib.sha256(wheel.read_bytes()).hexdigest() == expected_hash
         for role, marker in (("Client", "kex-strict-c"), ("Server", "kex-strict-s")):
             name = f"Profil-{role}.json"
-            original, fresh = load(previous / name), load(RESULTS / f"Profil-{version}" / name)
+            original, fresh = load(previous / name), load(RESULTS / f"profile-{version}" / name)
             if role == "Server":
                 for data in (original, fresh):
                     assert re.fullmatch(r"127\.0\.0\.1:[0-9]+", data.pop("target"))

@@ -43,7 +43,7 @@ def main():
                "-c",forced,"-p",f"127.0.0.1:{p}","-P",work/"pid"]
         with child(cmd,cwd=work,stderr=sp.PIPE) as daemon:
             wait_for((work/"pid").is_file,daemon)
-            result = sp.run([sdk("client",False)/"beispiel/client",getpass.getuser(),"hotstone-m1",str(p),"host.pub.raw"],
+            result = sp.run([sdk("client",False)/"examples/client",getpass.getuser(),"hotstone-m1",str(p),"host.pub.raw"],
                             cwd=work,env=env,capture_output=True,timeout=10, check=False)
             assert result.returncode == 23 and (work/"remote.stdout").read_bytes() == b"M1-OUT\n" and (work/"remote.stderr").read_bytes() == b"M1-ERR\n", (result,(work/"client.trace").read_text())
         p = port()
@@ -52,7 +52,7 @@ def main():
         # dbclient 2025.89 looks up the host name independently of its port.
         host_fields = (work/"host.pub").read_bytes().split()[:2]
         (sshhome/"known_hosts").write_bytes(b"127.0.0.1 " + b" ".join(host_fields) + b"\n")
-        with child([sdk("server",False)/"beispiel/server","hotstone","hotstone-m1",str(p),"host.pub.raw"],
+        with child([sdk("server",False)/"examples/server","hotstone","hotstone-m1",str(p),"host.pub.raw"],
                    cwd=work,env=env,stdout=sp.PIPE) as server:
             assert int(server.stdout.readline()) == p
             result = sp.run([src/"dbclient","-o","StrictHostKeyChecking=yes","-o","BatchMode=yes","-T","-p",str(p),

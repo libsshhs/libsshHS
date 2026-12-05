@@ -21,12 +21,12 @@ def load(path):
 def sdk_hash(platform, role):
     win = platform == "windows"
     lib = f"bin/sshhs_{role}.dll" if win else f"lib/libsshhs_{role}.so.1"
-    folder = m0.ROLES[role]/"paket"/m0.sdk_milestone(RELEASE)/("windows-x64" if win else "linux-x64")
+    folder = m0.ROLES[role]/"packages"/m0.sdk_milestone(RELEASE)/("windows-x64" if win else "linux-x64")
     return hashlib.sha256((folder/lib).read_bytes()).hexdigest()
 
 
 def references():
-    with (ROOT/"docs/planung/Tabellen/Referenzlaeufe.csv").open(encoding="utf-8-sig",newline="") as stream:
+    with (ROOT/"docs/planning/tables/Referenzlaeufe.csv").open(encoding="utf-8-sig",newline="") as stream:
         plan = list(csv.DictReader(stream,delimiter=";"))
     assert len(plan) == 30
     procedures = {1:"mlkem768x25519-sha256",2:"sntrup761x25519-sha512",4:"sntrup761x25519-sha512@openssh.com",8:"curve25519-sha256"}
@@ -40,7 +40,7 @@ def references():
             role = case["HotStone-Rolle"].lower()
             if n < 29:
                 mode = "default" if n <= 12 else "pairs"
-                path = Path("Referenzen")/f"{platform}-{case['Version']}-{mode}.log"
+                path = Path("references")/f"{platform}-{case['Version']}-{mode}.log"
                 lines = (OUT/path).read_text().splitlines()
                 ver = lines[0].split()[1].rstrip(",")
                 pair = "default default" if mode == "default" else case["Vorgegebenes Profil"].replace(" / "," ")
@@ -49,7 +49,7 @@ def references():
                               and (mode == "default" or int(s.split(" EXCHANGES ")[1].split()[0]) >= 2))
             else:
                 other = "windows" if n == 29 else "linux"
-                path = Path("Referenzen")/f"{other}-client-eigenverbund.log"
+                path = Path("references")/f"{other}-client-eigenverbund.log"
                 lines = (OUT/path).read_text().splitlines()
                 assert len(lines) == 2 and lines[0].split()[1:] == lines[1].split()[1:]
                 result = next(s for s in lines if s.startswith(role+" "))
@@ -165,22 +165,22 @@ def functional_results():
     for platform, extra in (("linux", ""), ("windows", " --windows")):
         collect(f"core-{platform}", "cargo test --release --workspace --locked",
                 r"test (result: ok\. [1-9]|.*(early_kex_packet|probes_require|negotiated_ping).* ok$)", 9)
-        collect(f"build-{platform}", "python werkzeuge/m1_build.py", r"P35 (client|server).*OK$", 6)
+        collect(f"build-{platform}", "python tools/m1_build.py", r"P35 (client|server).*OK$", 6)
         for name in ("m4_interactive", "m4_parallel_exec", "m4_account_sessions", "m4_sftp_accounts",
                      "m4_directory_cancel", "sftp_pipeline", "sftp_client", "sftp_subsystem"):
             role = "client" if name == "sftp_client" else "server"
             lib = f"bin/sshhs_{role}.dll" if extra else f"lib/libsshhs_{role}.so.1"
             if name in ("sftp_client", "sftp_subsystem"):
-                base = m0.ROLES[role].relative_to(ROOT).as_posix() + f"/paket/m5/{RELEASE}/{platform}-x64/"
-                subdir = "bin" if extra and role == "server" else "beispiel"
+                base = m0.ROLES[role].relative_to(ROOT).as_posix() + f"/packages/m5/{RELEASE}/{platform}-x64/"
+                subdir = "bin" if extra and role == "server" else "examples"
                 script = "hotstone-sk-client.py" if role == "client" else "hotstone-testserver.py"
                 opts = (extra if role == "client" else "") + f' --library "{base}{lib}" --driver "{base}{subdir}/{script}"'
             else:
                 opts = extra + (" --file-operations" if name == "m4_sftp_accounts" else "")
             collect(f"{name}-{platform}", f"python -B tests/{name}.py{opts}", r"(P\d+|A09|TXT-SFTP)")
-        collect(f"instrumentiert-{platform}", "python -B werkzeuge/sanitizer_korpus.py --output <Prüfbuild> --seconds 300",
+        collect(f"instrumentiert-{platform}", "python -B tools/sanitizer_korpus.py --output <Prüfbuild> --seconds 300",
                 r"P6[345] .* (Done \d+ runs in \d+ second\(s\)|runs=\d+, 32 fixture seeds, RSS limit 512 MiB)$", 6)
-    roots = {r: m0.ROLES[r].relative_to(ROOT).as_posix() + f"/paket/m5/{RELEASE}/linux-x64/lib/libsshhs_{r}.so.1"
+    roots = {r: m0.ROLES[r].relative_to(ROOT).as_posix() + f"/packages/m5/{RELEASE}/linux-x64/lib/libsshhs_{r}.so.1"
              for r in ("server", "client")}
     server = f' --library "{roots["server"]}"'
     for name, options, pattern, count in (
@@ -192,7 +192,7 @@ def functional_results():
     collect("winsshd", "python -B tests/m5_winsshd.py --sshd <OpenSSH-Win64>/sshd.exe", r"P32|HotStone", 3)
     collect("dropbear", "python3 -B tests/m5_dropbear.py --source build/m5/tools/dropbear_2025.89.orig.tar.bz2",
             r"P32|client KEX|server KEX", 3)
-    for suffix, version, out in (("33","3.3.0","docs/m5/Profil-3.3"), ("39","3.9.0","docs/m5")):
+    for suffix, version, out in (("33","3.3.0","docs/m5/profile-3.3"), ("39","3.9.0","docs/m5")):
         collect(f"profil{suffix}", f"python3 -B tests/m5_audit.py --wheel build/m5/tools/ssh_audit-{version}-py3-none-any.whl --out {out}",
                 r"P33/P66")
     collect("upgrade", f"sh tests/debian_sftp_upgrade.sh <Debian-13.8-Rootfs> {RELEASE} build/m5/debian-b2 --full",
@@ -217,7 +217,7 @@ def delivery():
         archives.append(path)
     assert len(archives) == 4
     deb = ROOT / f"docs/debian-13-amd64/libsshHS-{RELEASE}-Debian-13-amd64.zip"
-    sources = ROOT / f"output/pruefung/{RELEASE}/libsshHS-{RELEASE}-Pruefquellen.zip"
+    sources = ROOT / f"output/verification/{RELEASE}/libsshHS-{RELEASE}-Pruefquellen.zip"
     for path in (deb, sources):
         with zipfile.ZipFile(path) as archive:
             assert archive.testzip() is None
@@ -233,7 +233,7 @@ def delivery():
             if path == deb:
                 assert len(checked) == 7 and all(name.endswith(".deb") for name in checked)
             else:
-                assert {"kern/src/transport.rs", "include/libsshHS.h", "Cargo.lock", "tests/m5_winsshd.py"} <= checked
+                assert {"core/src/transport.rs", "include/libsshHS.h", "Cargo.lock", "tests/m5_winsshd.py"} <= checked
         archives.append(path)
     digest = hashlib.sha256(deb.read_bytes()).hexdigest()
     apt = (OUT / "Funktionspruefung.log").read_text(encoding="utf-8")

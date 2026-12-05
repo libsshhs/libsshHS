@@ -10,7 +10,7 @@ name = "sshhs_server"
 crate-type = ["cdylib"]
 
 [dependencies]
-sshhs-core = { path = "../kern" }
+sshhs-core = { path = "../core" }
 
 [build-dependencies]
 cc = "1"

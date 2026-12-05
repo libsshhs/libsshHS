@@ -11,7 +11,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-DRIVER = Path(__file__).resolve().parents[1] / "Server Bibliothek/beispiel/hotstone-testserver.py"
+DRIVER = Path(__file__).resolve().parents[1] / "server/examples/hotstone-testserver.py"
 SERVER = runpy.run_path(str(DRIVER))
 REQUIRE = SERVER["require_unprivileged_listener"]
 

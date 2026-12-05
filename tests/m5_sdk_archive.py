@@ -14,17 +14,18 @@ def main():
     manifest = {}
     for line in (root / "docs/m5/SHA256SUMS").read_text().splitlines():
         value, name = line.split("  ", 1)
-        manifest[root / name] = value
+        # The published manifest records paths relative to the original beta.2 checkout.
+        manifest[root / name.replace("output/pruefung/", "output/verification/", 1)] = value
     def checked_zip(path):
         assert hashlib.sha256(path.read_bytes()).hexdigest() == manifest[path]
         return zipfile.ZipFile(path)
     with tempfile.TemporaryDirectory(prefix="m5-sdk-") as temp:
         work = Path(temp)
         packages = {}
-        sources = root / f"output/pruefung/{version}/libsshHS-{version}-Pruefquellen.zip"
+        sources = root / f"output/verification/{version}/libsshHS-{version}-Pruefquellen.zip"
         with checked_zip(sources) as archive:
-            for role, src in m0.ROLES.items():
-                (work / f"{role}.c").write_bytes(archive.read(f"{src.name}/beispiel/einbetten.c"))
+            for role, directory in (("client", "Client Bibiliothek"), ("server", "Server Bibliothek")):
+                (work / f"{role}.c").write_bytes(archive.read(f"{directory}/beispiel/einbetten.c"))
             (work / "both.cpp").write_bytes(archive.read("tests/einbettung.cpp"))
         for role in m0.ROLES:
             path = root / f"output/sdk/{version}/libsshhs-{role}-{version}-{m0.PLATFORM}.zip"

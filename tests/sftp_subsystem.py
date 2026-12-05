@@ -130,7 +130,7 @@ def check_root_handle(adapter, work):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    src = Path(__file__).resolve().parents[1] / "Server Bibliothek/beispiel"
+    src = Path(__file__).resolve().parents[1] / "server/examples"
     parser.add_argument("--driver", type=Path, default=src / "hotstone-testserver.py")
     parser.add_argument("--library", type=Path, required=True)
     args = parser.parse_args()

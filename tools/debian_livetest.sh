@@ -22,9 +22,13 @@ trap 'exit 1' HUP INT TERM
 cd "$work"
 cat > drivers.tar.gz
 echo "$digest  drivers.tar.gz" | sha256sum -c -
+examples=examples
+if ! tar -tzf drivers.tar.gz "$bundle/client/$examples/client" >/dev/null 2>&1; then
+    examples=beispiel
+fi
 tar -xzf drivers.tar.gz --strip-components=1 \
     "$bundle/m1_test.py" "$bundle/m2_test.py" "$bundle/m1_sshd.py" \
-    "$bundle/client/beispiel/client" "$bundle/server/beispiel/server"
+    "$bundle/client/$examples/client" "$bundle/server/$examples/server"
 
 printf 'Debian %s %s\n' "$(cat /etc/debian_version)" "$(dpkg --print-architecture)"
 dpkg-query -W openssh-client openssh-server
@@ -41,7 +45,7 @@ for role in client server; do
     mkdir "$role/lib"
     ln -s "$installed" "$role/lib/$name"
     ln -s "$installed" "$role/lib/$name.1"
-    loaded=$(ldd "$role/beispiel/$role" | awk -v name="$name" '$1 == name || $1 == name ".1" {print $3}')
+    loaded=$(ldd "$role/$examples/$role" | awk -v name="$name" '$1 == name || $1 == name ".1" {print $3}')
     if [ -z "$loaded" ] || [ "$(readlink -f "$loaded")" != "$(readlink -f "$installed")" ]; then
         echo "Testtreiber für $role lädt $installed nicht." >&2
         exit 1

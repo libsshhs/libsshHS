@@ -10,7 +10,7 @@ import subprocess as sp
 import sys
 import tempfile
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import m0
 from debian_pakete import (
@@ -23,20 +23,33 @@ from debian_pakete import (
 
 SUITE = "trixie"
 KEYFILE = "libsshhs-archive-keyring.gpg"
+LEGACY_SDK_RELEASES = {"0.11.0-dev.4", "0.12.0-beta.1", "0.12.0-beta.2", "0.12.0-beta.3"}
+
+
+def sdk_archive_member(relative, release):
+    """Keep member names of published SDKs stable when repacking their verified bytes."""
+    relative = PurePosixPath(relative)
+    if release in LEGACY_SDK_RELEASES:
+        first, *rest = relative.parts
+        first = {"examples": "beispiel", "licenses": "lizenzen"}.get(first, first)
+        relative = PurePosixPath(first, *rest)
+    return relative.as_posix()
+
+
 def prepare(repo, valid_days, suite=SUITE):
     if suite not in ("trixie", "trixie-preview"):
         raise ValueError(f"Unknown suite {suite}")
     version = deb_version(m0.source_version())
     packages = [
-        (folder, f"libsshhs-{role}{suffix}", ARCH, version)
-        for role, folder in (("client", "Client Bibiliothek"), ("server", "Server Bibliothek"))
+        (role, f"libsshhs-{role}{suffix}", ARCH, version)
+        for role in m0.ROLES
         for suffix in ("", "1", "-dev")
-    ] + [("Server Bibliothek", "hotstone-testserver", "all", version)]
+    ] + [("server", "hotstone-testserver", "all", version)]
     pool = "pool/main"
-    subdir = Path("vorschau")
+    subdir = Path("preview")
     for folder, name, arch, version in packages:
         file = f"{name}_{version}_{arch}.deb"
-        source = ROOT / folder / "paket" / RELEASE / subdir / file
+        source = ROOT / folder / "packages" / RELEASE / subdir / file
         actual = sp.check_output(
             [
                 "dpkg-deb",
@@ -100,22 +113,23 @@ def sdk_manifest(repo):
     lines = []
     for role, folder in m0.ROLES.items():
         for platform in ("linux-x64", "windows-x64"):
-            root = folder / "paket" / m0.sdk_milestone(release) / platform
+            root = folder / "packages" / m0.sdk_milestone(release) / platform
             header = root / "include/libsshHS.h"
             if header.read_bytes() != (ROOT / "include/libsshHS.h").read_bytes():
                 raise ValueError(f"{root}: header does not match the release")
             archive = dst / f"libsshhs-{role}-{release}-{platform}.zip"
+            members = sorted((sdk_archive_member(p.relative_to(root).as_posix(), release), p)
+                             for p in root.rglob("*") if p.is_file())
+            executable_names = {sdk_archive_member("examples/" + name, release)
+                                for name in ("client", "server", "hotstone-testserver.py")}
             with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:
-                for path in sorted(root.rglob("*")):
-                    if path.is_file():
-                        relative = path.relative_to(root).as_posix()
-                        info = zipfile.ZipInfo(relative, (1980, 1, 1, 0, 0, 0))
-                        info.create_system = 3
-                        executable = platform == "linux-x64" and relative in (
-                            "beispiel/client", "beispiel/server", "beispiel/hotstone-testserver.py")
-                        info.external_attr = (0o100755 if executable else 0o100644) << 16
-                        info.compress_type = zipfile.ZIP_DEFLATED
-                        z.writestr(info, path.read_bytes())
+                for member, path in members:
+                    info = zipfile.ZipInfo(member, (1980, 1, 1, 0, 0, 0))
+                    info.create_system = 3
+                    executable = platform == "linux-x64" and member in executable_names
+                    info.external_attr = (0o100755 if executable else 0o100644) << 16
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    z.writestr(info, path.read_bytes())
             lines.append(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
     manifest = dst / "SHA256SUMS"
     manifest.write_text("".join(lines), encoding="ascii", newline="\n")

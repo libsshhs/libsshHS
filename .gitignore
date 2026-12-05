@@ -24,6 +24,6 @@ desktop.ini
 *.tar.gz
 
 # Executables in the role SDKs have no extension on Linux.
-/*/paket/**/beispiel/client
-/*/paket/**/beispiel/server
-/*/paket/**/beispiel/einbetten
+/*/packages/**/examples/client
+/*/packages/**/examples/server
+/*/packages/**/examples/einbetten

@@ -185,9 +185,9 @@ def run():
             for unix in (False, True):
                 for remote in (False, True):
                     client_case(work, unix, remote, ssh_port, sdk("client", False)/"lib/libsshhs_client.so",
-                                ROOT/"Client Bibiliothek/beispiel/hotstone-forward.py")
+                                ROOT/"client/examples/hotstone-forward.py")
                     server_case(work, unix, remote, sdk("server", False)/"lib/libsshhs_server.so",
-                                ROOT/"Server Bibliothek/beispiel/hotstone-testserver.py")
+                                ROOT/"server/examples/hotstone-testserver.py")
 
 
 if __name__ == "__main__":

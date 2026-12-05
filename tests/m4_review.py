@@ -11,7 +11,6 @@ import contextlib
 import ctypes as C
 import functools
 import getpass
-import glob
 import hashlib
 import io
 import os
@@ -30,8 +29,8 @@ from cryptography.hazmat.primitives import serialization as S
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 ROOT = Path(__file__).resolve().parents[1]
-CLIENT_DRIVER = Path(glob.glob(str(ROOT / "Client*/beispiel/hotstone-sk-client.py"))[0])
-SERVER_DRIVER = Path(glob.glob(str(ROOT / "Server*/beispiel/hotstone-testserver.py"))[0])
+CLIENT_DRIVER = ROOT / "client/examples/hotstone-sk-client.py"
+SERVER_DRIVER = ROOT / "server/examples/hotstone-testserver.py"
 DRIVER = runpy.run_path(str(CLIENT_DRIVER))
 Config, Policy, Event, Transport, KEY = (
     DRIVER[name] for name in ("Config", "Policy", "Event", "Transport", "KEY"))

@@ -24,8 +24,8 @@ COMMAND = "hotstone-m1"
 ENV = os.environ.copy()
 if WIN:
     bins = [
-        ROOT / p / "paket" / MILESTONE / TARGET / "bin"
-        for p in ("Client Bibiliothek", "Server Bibliothek")
+        ROOT / p / "packages" / MILESTONE / TARGET / "bin"
+        for p in ("client", "server")
     ]
     ENV["PATH"] = os.pathsep.join(map(str, bins)) + os.pathsep + ENV["PATH"]
 
@@ -136,9 +136,9 @@ def main():
     client = BUILD / ("client.exe" if WIN else "client")
     server = BUILD / ("server.exe" if WIN else "server")
     if MILESTONE == "m2":
-        sub = "bin" if WIN else "beispiel"
-        client = ROOT / "Client Bibiliothek/paket/m2" / TARGET / sub / client.name
-        server = ROOT / "Server Bibliothek/paket/m2" / TARGET / sub / server.name
+        sub = "bin" if WIN else "examples"
+        client = ROOT / "client/packages/m2" / TARGET / sub / client.name
+        server = ROOT / "server/packages/m2" / TARGET / sub / server.name
     localuser = (
         getpass.getuser()
         if not WIN
@@ -156,14 +156,11 @@ def main():
         flush=True,
     )
     print("sshd", opt.sshd, flush=True)
-    for folder, role in [
-        ("Client Bibiliothek", "client"),
-        ("Server Bibliothek", "server"),
-    ]:
+    for role in ("client", "server"):
         lib = (
             ROOT
-            / folder
-            / "paket"
+            / role
+            / "packages"
             / MILESTONE
             / TARGET
             / ("bin" if WIN else "lib")
@@ -422,7 +419,7 @@ def main():
             app.mkdir()
             shutil.copyfile(server, app / "server.exe")
             for dll in (
-                ROOT / "Server Bibliothek/paket" / MILESTONE / "windows-x64/bin"
+                ROOT / "server/packages" / MILESTONE / "windows-x64/bin"
             ).glob("*.dll"):
                 shutil.copyfile(dll, app / dll.name)
             helper = wslpath(ROOT / "tests/m1_wsl_client.py")

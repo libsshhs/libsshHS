@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DRIVER = ROOT / "Server Bibliothek/beispiel/hotstone-testserver.py"
+DRIVER = ROOT / "server/examples/hotstone-testserver.py"
 
 
 @contextmanager

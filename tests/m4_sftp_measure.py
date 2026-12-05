@@ -193,13 +193,13 @@ def artifacts(version, windows, installed):
             "server_example": Path("/usr/bin/hotstone-testserver"), "header": Path("/usr/include/libsshhs/client/libsshHS.h"),
         }
     plat = "windows-x64" if windows else "linux-x64"
-    sub = Path("paket") / m0.sdk_milestone(version) / plat
-    client, server = ROOT / "Client Bibiliothek" / sub, ROOT / "Server Bibliothek" / sub
+    sub = Path("packages") / m0.sdk_milestone(version) / plat
+    client, server = ROOT / "client" / sub, ROOT / "server" / sub
     return {
         "client_lib": client / ("bin/sshhs_client.dll" if windows else "lib/libsshhs_client.so.1"),
         "server_lib": server / ("bin/sshhs_server.dll" if windows else "lib/libsshhs_server.so.1"),
-        "client_example": client / "beispiel/hotstone-sk-client.py", "session_example": client / "beispiel/hotstone-session.py",
-        "server_example": server / ("bin" if windows else "beispiel") / "hotstone-testserver.py", "header": client / "include/libsshHS.h",
+        "client_example": client / "examples/hotstone-sk-client.py", "session_example": client / "examples/hotstone-session.py",
+        "server_example": server / ("bin" if windows else "examples") / "hotstone-testserver.py", "header": client / "include/libsshHS.h",
     }
 
 

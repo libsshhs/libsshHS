@@ -191,6 +191,6 @@ if __name__ == "__main__":
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--windows", action="store_true")
         parser.add_argument("--library", type=Path, required=True)
-        parser.add_argument("--driver", type=Path, default=ROOT / "Client Bibiliothek/beispiel/hotstone-sk-client.py",
+        parser.add_argument("--driver", type=Path, default=ROOT / "client/examples/hotstone-sk-client.py",
                             help="client ctypes adapter from the SDK or extracted Debian package")
         run(parser.parse_args())

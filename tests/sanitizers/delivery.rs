@@ -1,7 +1,7 @@
 //! Test-only interface. The input selects ordinary delivery schedules and payload sizes.
 use sshhs_core::packet::PacketReader;
 
-#[path = "../../kern/tests/m2_sessions.rs"]
+#[path = "../../core/tests/m2_sessions.rs"]
 mod sessions;
 
 #[no_mangle]

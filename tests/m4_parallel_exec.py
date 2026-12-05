@@ -25,8 +25,7 @@ PATTERN = bytes(range(256))
 
 
 def sdk(role, windows):
-    folder = "Client Bibiliothek" if role == "client" else "Server Bibliothek"
-    return current_sdk(folder) / ("windows-x64" if windows else "linux-x64")
+    return current_sdk(role) / ("windows-x64" if windows else "linux-x64")
 
 
 def winpath(path):
@@ -67,7 +66,7 @@ def client_worker(work, user, library):
         sys.path.insert(0, str(ROOT / "build/m3/python"))
     from cryptography.hazmat.primitives import serialization
 
-    driver = runpy.run_path(str(ROOT / "Client Bibiliothek/beispiel/hotstone-sk-client.py"))
+    driver = runpy.run_path(str(ROOT / "client/examples/hotstone-sk-client.py"))
     lib = driver["load_api"](library)
     ptr = C.c_void_p
     lib.libsshHS_client_set_exec_channels.argtypes = [ptr, C.POINTER(C.c_char_p), C.c_size_t, C.c_uint32]
@@ -191,7 +190,7 @@ def server_case(work, args, host_key):
     windows = args.windows
     as_path = winpath if windows else str
     location = sdk("server", windows)
-    script = Path(args.driver or location / ("bin" if windows else "beispiel") / "hotstone-testserver.py").resolve()
+    script = Path(args.driver or location / ("bin" if windows else "examples") / "hotstone-testserver.py").resolve()
     library = Path(args.server_library or location / (
         "bin/sshhs_server.dll" if windows else "lib/libsshhs_server.so")).resolve()
     port_cmd = "import socket; s=socket.socket(); s.bind(('127.0.0.1',0)); print(s.getsockname()[1])"

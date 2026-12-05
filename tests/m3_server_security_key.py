@@ -36,8 +36,8 @@ def signed_counters(platform, driver, library, fixture, scratch, client_library,
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-    client = runpy.run_path(str(ROOT / "Client Bibiliothek/beispiel/hotstone-sk-client.py"))
-    sdk = current_sdk("Client Bibiliothek") / platform
+    client = runpy.run_path(str(ROOT / "client/examples/hotstone-sk-client.py"))
+    sdk = current_sdk("client") / platform
     api = client["load_api"](Path(client_library or sdk / (
         "bin/sshhs_client.dll" if os.name == "nt" else "lib/libsshhs_client.so")))
     host = client["read_public"](fixture / "host.pub", b"ssh-ed25519")[1]
@@ -87,8 +87,8 @@ def signed_counters(platform, driver, library, fixture, scratch, client_library,
 def controller(cfg):
     windows = os.name == "nt"
     platform = "windows-x64" if windows else "linux-x64"
-    sdk = current_sdk("Server Bibliothek") / platform
-    driver = Path(cfg["driver"] or sdk / ("bin" if windows else "beispiel") / "hotstone-testserver.py")
+    sdk = current_sdk("server") / platform
+    driver = Path(cfg["driver"] or sdk / ("bin" if windows else "examples") / "hotstone-testserver.py")
     library = Path(cfg["library"] or sdk / ("bin/sshhs_server.dll" if windows else "lib/libsshhs_server.so"))
     fixture = Path(cfg["native_work"])
     ssh = ["ssh"]

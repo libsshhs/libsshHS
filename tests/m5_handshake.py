@@ -64,7 +64,7 @@ def run_case(work, keys, case, windows, ssh, sshd):
     for name in ("remote.stdout", "remote.stderr"):
         (work/name).unlink(missing_ok=True)
     def binary(role):
-        return sdk(role, windows)/("bin" if windows else "beispiel")/(role+(".exe" if windows else ""))
+        return sdk(role, windows)/("bin" if windows else "examples")/(role+(".exe" if windows else ""))
     env = {**os.environ, "HS_M2":"1", "WSLENV":"HS_M2:" + os.environ.get("WSLENV","")}
     args = [getpass.getuser(), "hotstone-m1", "stdio", "host.pub.raw"]
     sides = [FirstExchange(), FirstExchange()]

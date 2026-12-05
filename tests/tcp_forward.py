@@ -93,5 +93,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--library", type=Path, required=True)
     parser.add_argument("--driver", type=Path, default=Path(__file__).resolve().parents[1] /
-                        "Server Bibliothek/beispiel/hotstone-testserver.py")
+                        "server/examples/hotstone-testserver.py")
     run(parser.parse_args())

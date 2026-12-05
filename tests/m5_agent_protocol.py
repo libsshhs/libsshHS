@@ -14,7 +14,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-module = runpy.run_path(str(Path(__file__).resolve().parents[1]/"Client Bibiliothek/beispiel/agent_protocol.py"))
+module = runpy.run_path(str(Path(__file__).resolve().parents[1]/"client/examples/agent_protocol.py"))
 Agent, Identity, field = (module[n] for n in ("Agent","Identity","field"))
 
 

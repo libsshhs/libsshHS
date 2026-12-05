@@ -16,7 +16,7 @@ from pathlib import Path
 import windows_sanitizer
 
 ROOT = Path(__file__).resolve().parents[1]
-ROLES = {"client": ROOT / "Client Bibiliothek", "server": ROOT / "Server Bibliothek"}
+ROLES = {"client": ROOT / "client", "server": ROOT / "server"}
 WINDOWS = sys.platform == "win32"
 PLATFORM = "windows-x64" if WINDOWS else "linux-x64"
 
@@ -27,12 +27,12 @@ def sha256(path):
 
 def source_id():
     files = [ROOT / name for name in ("Cargo.toml", "Cargo.lock", "LICENSE", "include/libsshHS.h",
-                                      "tests/einbettung.cpp", "tests/provider.cpp", "werkzeuge/m0.py",
-                                      "werkzeuge/windows_sanitizer.py")]
-    files.extend(path for path in (ROOT / "docs/lizenzen").rglob("*") if path.is_file())
-    for crate in [ROOT / "kern", *ROLES.values()]:
+                                      "tests/einbettung.cpp", "tests/provider.cpp", "tools/m0.py",
+                                      "tools/windows_sanitizer.py")]
+    files.extend(path for path in (ROOT / "docs/licenses").rglob("*") if path.is_file())
+    for crate in [ROOT / "core", *ROLES.values()]:
         files.append(crate / "Cargo.toml")
-        for folder in ("src", "tests", "vergleich", "beispiel"):
+        for folder in ("src", "tests", "comparison", "examples"):
             files.extend(path for path in (crate / folder).glob("*") if path.is_file())
     digest = hashlib.sha256()
     for path in sorted(files, key=lambda p: p.relative_to(ROOT).as_posix()):
@@ -77,13 +77,20 @@ def source_version():
 
 
 def sdk_milestone(version):
-    """The folder below build/ and paket/ that holds the SDKs of a release."""
+    """The folder below build/ and packages/ that holds the SDKs of a release."""
     first = {"0.2.0": "m1", "0.3.0": "m2", "0.4.0": "m3"}
     if version in first:
         return first[version]
     major, minor = (int(part) for part in version.split(".")[:2])
     milestone = "m3" if (major, minor) < (0, 10) else "m4" if (major, minor) < (0, 12) else "m5"
     return f"{milestone}/{version}"
+
+
+def sdk_subdir(sdk, name):
+    """Find examples or license notices in a current or previously delivered SDK."""
+    directory = sdk / name
+    legacy = sdk / {"examples": "beispiel", "licenses": "lizenzen"}[name]
+    return legacy if not directory.is_dir() and legacy.is_dir() else directory
 
 
 def install_library(role, source, sdk):
@@ -142,12 +149,12 @@ def role_packages(run, variant, cargo_target):
         output = base / ("bin" if WINDOWS else "lib") / shared_name(role)
         if variant == "rust":
             release = cargo_target / "release"
-            shutil.copytree(ROOT / "docs/lizenzen", base / "lizenzen")
+            shutil.copytree(ROOT / "docs/licenses", base / "licenses")
             install_library(role, release / output.name, base)
             if WINDOWS:
                 shutil.copyfile(release / (output.name + ".lib"), base / "lib" / f"sshhs_{role}.lib")
         else:
-            compile_native(run, src / "vergleich/abi.cpp", output, [base / "include"],
+            compile_native(run, src / "comparison/abi.cpp", output, [base / "include"],
                            shared=True, sanitize=variant == "cpp-asan")
         result[role] = base
     return result
@@ -247,17 +254,17 @@ def run_matrix(run, prefix, build):
     for variant in ("rust", "cpp"):
         role_sdks[variant] = role_packages(run, variant, target)
         for role, base in role_sdks[variant].items():
-            consumer(run, ROLES[role] / "beispiel/einbetten.c", f"{variant}-{role}", {role: base})
+            consumer(run, ROLES[role] / "examples/einbetten.c", f"{variant}-{role}", {role: base})
         consumer(run, ROOT / "tests/einbettung.cpp", f"{variant}-both", role_sdks[variant])
     for variant, packages in (("rust", role_sdks["rust"]), ("cpp", role_packages(run, "cpp-asan", target))):
         for role, base in packages.items():
-            consumer(run, ROLES[role] / "beispiel/einbetten.c", f"{variant}-{role}-asan", {role: base}, sanitize=True)
+            consumer(run, ROLES[role] / "examples/einbetten.c", f"{variant}-{role}-asan", {role: base}, sanitize=True)
         consumer(run, ROOT / "tests/einbettung.cpp", f"{variant}-both-asan", packages, sanitize=True)
 
     env = os.environ.copy()
     env["RUSTFLAGS"] = "-C instrument-coverage -C overflow-checks=yes -C debug-assertions=yes"
     env["LLVM_PROFILE_FILE"] = str(run.directory / "reader-%p-%m.profraw")
-    run.note(f"P72 corpus SHA-256 {sha256(ROOT / 'kern/tests/packet_reader.rs')}")
+    run.note(f"P72 corpus SHA-256 {sha256(ROOT / 'core/tests/packet_reader.rs')}")
     run.note(f"P72 timeout 60s; RUSTFLAGS={env['RUSTFLAGS']}; LLVM_PROFILE_FILE={env['LLVM_PROFILE_FILE']}")
     run.command("cargo", "test", "-p", "sshhs-core", "--test", "packet_reader", *cargo_args,
                 "--", "--test-threads=1", env=env, timeout=60)
@@ -277,7 +284,7 @@ def run_matrix(run, prefix, build):
         artifact = destination / ("bin" if WINDOWS else "lib") / shared_name(role)
         run.note(f"Published {artifact.relative_to(run.directory)}  SHA-256 {sha256(artifact)}")
     for role, base in installed.items():
-        consumer(run, ROLES[role] / "beispiel/einbetten.c", f"installed-{role}", {role: base})
+        consumer(run, ROLES[role] / "examples/einbetten.c", f"installed-{role}", {role: base})
     consumer(run, ROOT / "tests/einbettung.cpp", "installed-both", installed)
     run.note("M0 technical probes passed.")
 

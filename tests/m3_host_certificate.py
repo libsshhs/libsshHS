@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "werkzeuge"))
+sys.path.insert(0, str(ROOT / "tools"))
 from m1_test import generate, process
 
 
@@ -24,8 +24,8 @@ def main():
     parser.add_argument("--revocation", action="store_true", help="include the 0.7.0 P49 cases")
     opt = parser.parse_args()
     platform = "windows-x64" if opt.windows else "linux-x64"
-    sdk = ROOT / "Client Bibiliothek/paket/m3" / ("0.7.0" if opt.revocation else "0.5.0") / platform
-    client = (opt.client or sdk / ("bin/client.exe" if opt.windows else "beispiel/client")).resolve(strict=True)
+    sdk = ROOT / "client/packages/m3" / ("0.7.0" if opt.revocation else "0.5.0") / platform
+    client = (opt.client or sdk / ("bin/client.exe" if opt.windows else "examples/client")).resolve(strict=True)
     user = getpass.getuser()
     parent = ROOT / "build/m3" if opt.windows else None
     with (tempfile.TemporaryDirectory(prefix=".p47-sshd-", dir=Path.home()) as private,

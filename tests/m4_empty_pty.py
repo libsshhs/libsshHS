@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 ROOT = Path(__file__).resolve().parents[1]
-SERVER = runpy.run_path(str(ROOT / "Server Bibliothek/beispiel/hotstone-testserver.py"))
+SERVER = runpy.run_path(str(ROOT / "server/examples/hotstone-testserver.py"))
 PAYLOAD = bytes(range(256)) * 32
 
 

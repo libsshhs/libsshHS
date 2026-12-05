@@ -143,7 +143,7 @@ def worker(work, account, library, mode):
     if os.name == "nt":
         sys.path.insert(0, str(ROOT / "build/m3/python"))
     from cryptography.hazmat.primitives import serialization
-    api = runpy.run_path(str(ROOT / "Client Bibiliothek/beispiel/hotstone-sk-client.py"))
+    api = runpy.run_path(str(ROOT / "client/examples/hotstone-sk-client.py"))
     lib = api["load_api"](library)
     lib.libsshHS_client_set_sftp_pipeline.argtypes = [C.c_void_p, C.c_uint32]
     lib.libsshHS_client_sftp_pending.argtypes = [C.c_void_p, C.POINTER(Pending), C.c_size_t]

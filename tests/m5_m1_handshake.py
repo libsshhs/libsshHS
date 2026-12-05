@@ -29,7 +29,7 @@ def main():
     args = parser.parse_args()
     platform = "windows-x64" if args.windows else "linux-x64"
     suffix = ".exe" if args.windows else ""
-    bindir = "bin" if args.windows else "beispiel"
+    bindir = "bin" if args.windows else "examples"
     reference = args.reference.resolve(strict=True)
     old, beta = "0.2.0", "0.12.0-beta.2"
     assert m0.source_version() == beta
@@ -43,7 +43,7 @@ def main():
         work, keys = Path(temp), Path(private)
         packages = {old: {}, beta: {}}
         for role, src in m0.ROLES.items():
-            stable = src / "paket/m1" / platform
+            stable = src / "packages/m1" / platform
             staged = work / "m1" / role
             library = Path("bin") / f"sshhs_{role}.dll" if args.windows else Path("lib") / f"libsshhs_{role}.so"
             for path in (stable / library.parent).glob("*"):

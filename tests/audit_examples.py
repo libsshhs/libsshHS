@@ -18,6 +18,7 @@ from sdk_paths import current_sdk, m0
 
 
 def client_examples(client, server, driver, work):
+    examples = m0.sdk_subdir(client, "examples")
     wrapper = work / "status.c"
     wrapper.write_text("""
 #ifdef _WIN32
@@ -68,7 +69,7 @@ int main(int argc, char **argv) {
         libs = [f"-L{client / 'lib'}", "-lsshhs_client"]
         m0.prepend_paths(env, "LD_LIBRARY_PATH", [client / "lib"])
     run = m0.Run(work, io.StringIO())
-    m0.compile_native(run, wrapper, exe, [client / "beispiel", client / "include"], libs, sanitize=True)
+    m0.compile_native(run, wrapper, exe, [examples, client / "include"], libs, sanitize=True)
     run.command(exe, env=env)
     blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + bytes(range(32))
     line = b"ssh-ed25519 " + base64.b64encode(blob)
@@ -81,7 +82,7 @@ int main(int argc, char **argv) {
         result = subprocess.run([exe, public], env=env, capture_output=True, timeout=10, check=False)
         assert result.returncode == expected and not result.stderr, (result.returncode, result.stderr)
     real = work / ("exec.exe" if m0.WINDOWS else "exec")
-    m0.compile_native(run, client / "beispiel/exec.c", real, [client / "include"], libs, sanitize=True)
+    m0.compile_native(run, examples / "exec.c", real, [client / "include"], libs, sanitize=True)
     for key in ("live-host", "live-user"):
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key],
                        cwd=work, check=True, timeout=10)
@@ -96,7 +97,7 @@ int main(int argc, char **argv) {
                                 cwd=work, env=env, capture_output=True, timeout=15, check=True)
         assert result.stdout == b"HotStone SSH test OK\r\n" and not result.stderr, result
         assert child.wait(timeout=5) == 0
-    entry = runpy.run_path(str(client / "beispiel/hotstone-sk-client.py"))["main"]
+    entry = runpy.run_path(str(examples / "hotstone-sk-client.py"))["main"]
     args = ["sk", "--library", "sample", "--public-key", "sample", "--host-key", "sample",
             "--user", "sample", "localhost", "command"]
     with patch.object(sys, "argv", args), patch.object(socket, "create_connection", return_value=MagicMock()):
@@ -111,7 +112,8 @@ int main(int argc, char **argv) {
 def numeric_options(client, server, work):
     env = {k: v for k, v in os.environ.items() if not k.startswith("HS_")}
     for role, sdk in (("client", client), ("server", server)):
-        exe = sdk / ("bin" if m0.WINDOWS else "beispiel") / (role + (".exe" if m0.WINDOWS else ""))
+        directory = sdk / "bin" if m0.WINDOWS else m0.sdk_subdir(sdk, "examples")
+        exe = directory / (role + (".exe" if m0.WINDOWS else ""))
         for port, options, valid in [
             ("65535", {"HS_ATTEMPTS": "4294967295", "HS_REKEY": "18446744073709551615",
                        "HS_M1_STOP_EVENT": "1", "HS_M1_REASON": "-2147483648"}, True),
@@ -165,10 +167,11 @@ def host_io(server, work):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--client-sdk", type=Path, default=current_sdk("Client Bibiliothek") / m0.PLATFORM)
-    parser.add_argument("--server-sdk", type=Path, default=current_sdk("Server Bibliothek") / m0.PLATFORM)
+    parser.add_argument("--client-sdk", type=Path, default=current_sdk("client") / m0.PLATFORM)
+    parser.add_argument("--server-sdk", type=Path, default=current_sdk("server") / m0.PLATFORM)
     args = parser.parse_args()
-    driver = args.server_sdk.resolve() / ("bin" if m0.WINDOWS else "beispiel") / "hotstone-testserver.py"
+    server = args.server_sdk.resolve()
+    driver = (server / "bin" if m0.WINDOWS else m0.sdk_subdir(server, "examples")) / "hotstone-testserver.py"
     with tempfile.TemporaryDirectory() as scratch:
         client_examples(args.client_sdk.resolve(), args.server_sdk.resolve(), driver, Path(scratch))
         numeric_options(args.client_sdk.resolve(), args.server_sdk.resolve(), Path(scratch))

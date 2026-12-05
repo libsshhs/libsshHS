@@ -58,7 +58,7 @@ try {
     } else {
         [IO.File]::WriteAllText($pinFile, $fingerprint)
     }
-    $unlock | & wsl.exe -d $Distribution --exec env "GNUPGHOME=$keyDir" python3 -B werkzeuge/apt_quelle.py --signer $fingerprint --passphrase-stdin --valid-days $ValidDays
+    $unlock | & wsl.exe -d $Distribution --exec env "GNUPGHOME=$keyDir" python3 -B tools/apt_quelle.py --signer $fingerprint --passphrase-stdin --valid-days $ValidDays
     if ($LASTEXITCODE -ne 0) { throw 'Repository generation failed' }
     Write-Output "OpenPGP fingerprint $fingerprint"
 } finally {

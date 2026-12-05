@@ -73,7 +73,7 @@ def worker(work, account, mode, library=None, example=None):
     if library is None or example is None:
         directory = sdk("client", windows)
         library = directory / ("bin/sshhs_client.dll" if windows else "lib/libsshhs_client.so")
-        example = directory / "beispiel/hotstone-session.py"
+        example = directory / "examples/hotstone-session.py"
     app = runpy.run_path(str(example))
     host = app["api"]["read_public"](work / "host.pub", b"ssh-ed25519")[1]
     key = serialization.load_ssh_private_key((work / "user").read_bytes(), password=None)

@@ -126,14 +126,26 @@ def pack(stage, name, version, arch, dest):
     return output
 
 
+def linux_sdk(sdk_root, role, release):
+    packages = sdk_root / role / "packages"
+    if not packages.is_dir():
+        legacy = {"client": "Client Bibiliothek", "server": "Server Bibliothek"}[role]
+        previous = sdk_root / legacy / "paket"
+        if previous.is_dir():
+            packages = previous
+    return packages / m0.sdk_milestone(release) / "linux-x64"
+
+
 def soname_packages(sdk_root, output):
     """Runtime, development and test listener packages named after the ABI (soname 1)."""
     release = m0.source_version()
     version = deb_version(release)
     results = []
     with tempfile.TemporaryDirectory() as work:
-        for role, folder in (("client", "Client Bibiliothek"), ("server", "Server Bibliothek")):
-            sdk = sdk_root / folder / "paket" / m0.sdk_milestone(release) / "linux-x64"
+        for role in ("client", "server"):
+            sdk = linux_sdk(sdk_root, role, release)
+            examples = m0.sdk_subdir(sdk, "examples")
+            licenses = m0.sdk_subdir(sdk, "licenses")
             base, soname = f"libsshhs-{role}", f"libsshhs_{role}.so.1"
             stage = Path(work) / (base + "1")
             lib = stage / "usr/lib" / MULTIARCH
@@ -143,9 +155,9 @@ def soname_packages(sdk_root, output):
             if f"SONAME               {soname}" not in actual:
                 raise ValueError(f"{soname}: unexpected SONAME")
             docs = documents(stage, base + "1", version)
-            for notice in sorted((sdk / "lizenzen").rglob("*")):
+            for notice in sorted(licenses.rglob("*")):
                 if notice.is_file():
-                    copy(notice, docs / "third-party" / notice.relative_to(sdk / "lizenzen"))
+                    copy(notice, docs / "third-party" / notice.relative_to(licenses))
             meta = control(stage, base + "1", version, ARCH, DEPENDS, SUMMARY[role],
                            (*ABOUT, " .", " This package contains the shared library."), "libs",
                            ("Multi-Arch: same",))
@@ -168,11 +180,11 @@ def soname_packages(sdk_root, output):
             config.chmod(0o644)
             docs = documents(stage, base + "-dev", version)
             for name in ("hotstone-sk-client.py", "exec.c") if role == "client" else ():
-                copy(sdk / "beispiel" / name, docs / "examples" / name)
-            session_example = sdk / "beispiel/hotstone-session.py"
-            if role == "client" and (sdk / "beispiel/hotstone-forward.py").is_file():
+                copy(examples / name, docs / "examples" / name)
+            session_example = examples / "hotstone-session.py"
+            if role == "client" and (examples / "hotstone-forward.py").is_file():
                 for name in ("hotstone-forward.py", "forward_endpoints.py", "agent_protocol.py"):
-                    copy(sdk / "beispiel" / name, docs / "examples" / name)
+                    copy(examples / name, docs / "examples" / name)
             if role == "client" and session_example.is_file():
                 copy(session_example, docs / "examples" / session_example.name)
             control(stage, base + "-dev", version, ARCH, f"{base}1 (= {version})", SUMMARY[role] + " (development)",
@@ -190,11 +202,11 @@ def soname_packages(sdk_root, output):
                     ("Multi-Arch: same",))
             md5sums(stage)
             results.append(pack(stage, base, version, ARCH, output))
-        sdk = sdk_root / "Server Bibliothek/paket" / m0.sdk_milestone(release) / "linux-x64"
+        server_examples = m0.sdk_subdir(linux_sdk(sdk_root, "server", release), "examples")
         stage = Path(work) / "testserver"
-        copy(sdk / "beispiel/hotstone-testserver.py", stage / "usr/bin/hotstone-testserver", 0o755)
+        copy(server_examples / "hotstone-testserver.py", stage / "usr/bin/hotstone-testserver", 0o755)
         for name in ("sftp_root.py", "forward_endpoints.py"):
-            adapter = sdk / "beispiel" / name
+            adapter = server_examples / name
             if adapter.is_file():
                 copy(adapter, stage / "usr/lib/hotstone-testserver" / name, 0o644)
         documents(stage, "hotstone-testserver", version)
@@ -215,23 +227,23 @@ def md5sums(stage):
     (stage / "DEBIAN/md5sums").write_text(text, newline="\n")
 
 
-def build_role(work, folder, role, sdk_version, deb_version, *, preview=False, milestone="m3"):
+def build_role(work, role, sdk_version, deb_version, *, preview=False, milestone="m3"):
     name = "libsshhs-" + role
-    sdk = ROOT / folder / "paket" / milestone / sdk_version / "linux-x64"
-    target = ROOT / folder / "paket" / RELEASE
+    sdk = ROOT / role / "packages" / milestone / sdk_version / "linux-x64"
+    target = ROOT / role / "packages" / RELEASE
     stage = Path(work) / name
     copy(sdk / "lib" / f"libsshhs_{role}.so",
          stage / "usr/lib" / MULTIARCH / f"libsshhs_{role}.so")
     copy(sdk / "include/libsshHS.h", stage / "usr/include/libsshhs" / role / "libsshHS.h")
     docs = stage / "usr/share/doc" / name
-    for notice in sorted((sdk / "lizenzen").rglob("*")):
+    for notice in sorted((sdk / "licenses").rglob("*")):
         if notice.is_file():
-            copy(notice, docs / "licenses" / notice.relative_to(sdk / "lizenzen"))
-    example = sdk / "beispiel/hotstone-sk-client.py"
+            copy(notice, docs / "licenses" / notice.relative_to(sdk / "licenses"))
+    example = sdk / "examples/hotstone-sk-client.py"
     if role == "client" and example.is_file():
         copy(example, docs / "examples" / example.name)
     if preview:
-        target = target / "vorschau"
+        target = target / "preview"
     return deb(stage, name, DEPENDS, f"HotStone SSH {role} library and C header",
                target, ARCH, deb_version, sdk)
 
@@ -245,7 +257,7 @@ def main():
     mode.add_argument("--soname", action="store_true",
                       help="build the ABI-named runtime and -dev packages of the version in Cargo.toml")
     parser.add_argument("--sdk-root", type=Path, default=ROOT, help="with --soname: tree that holds the role SDKs")
-    parser.add_argument("--output", type=Path, help="with --soname: destination (default: each role's vorschau folder)")
+    parser.add_argument("--output", type=Path, help="with --soname: destination (default: each role's preview folder)")
     args = parser.parse_args()
     os.umask(0o022)
     # A stable timestamp makes rebuilding the local delivery archive reproducible.
@@ -253,8 +265,8 @@ def main():
     if args.soname:
         with tempfile.TemporaryDirectory() as work:
             for path in soname_packages(args.sdk_root.resolve(), Path(work)):
-                folder = "Client Bibiliothek" if path.name.startswith("libsshhs-client") else "Server Bibliothek"
-                dest = args.output or ROOT / folder / "paket" / RELEASE / "vorschau"
+                folder = "client" if path.name.startswith("libsshhs-client") else "server"
+                dest = args.output or ROOT / folder / "packages" / RELEASE / "preview"
                 dest.mkdir(parents=True, exist_ok=True)
                 output = dest / path.name
                 if output.is_file() and output.read_bytes() != path.read_bytes():
@@ -270,7 +282,7 @@ def main():
     artifacts = []
     with tempfile.TemporaryDirectory() as work:
         if args.client_preview:
-            print(build_role(work, "Client Bibiliothek", "client", "0.9.0-rc.1", "0.9.0~rc.1-1", preview=True))
+            print(build_role(work, "client", "0.9.0-rc.1", "0.9.0~rc.1-1", preview=True))
             return
         milestone, sdk_version, version = "m3", "0.8.0", VERSION
         preview = args.server_preview or args.parallel_preview
@@ -281,16 +293,16 @@ def main():
             milestone = m0.sdk_milestone(sdk_version).split("/")[0]
             version = deb_version(sdk_version)
         if not args.server_preview:
-            artifacts.append(build_role(work, "Client Bibiliothek", "client", sdk_version, version,
+            artifacts.append(build_role(work, "client", sdk_version, version,
                                         preview=preview, milestone=milestone))
-        artifacts.append(build_role(work, "Server Bibliothek", "server", sdk_version, version,
+        artifacts.append(build_role(work, "server", sdk_version, version,
                                     preview=preview, milestone=milestone))
-        server = ROOT / "Server Bibliothek/paket"
+        server = ROOT / "server/packages"
         driver = server / milestone / sdk_version / "hotstone-testserver.py"
         target = server / RELEASE
         if preview:
-            driver = driver.parent / "linux-x64/beispiel" / driver.name
-            target = target / "vorschau"
+            driver = driver.parent / "linux-x64/examples" / driver.name
+            target = target / "preview"
         stage = Path(work) / "testserver"
         copy(
             driver,

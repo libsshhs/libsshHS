@@ -37,10 +37,10 @@ def main():
         # A real encrypted test key is opened through the adapter's passphrase prompt.
         sp.run(["ssh-keygen","-p","-P","","-N",marker,"-f",work/"host"],capture_output=True,check=True)
         (work/"known").write_text("audit-peer " + (work/"host.pub").read_text())
-        client = sdk("client",False)/"beispiel/client"
+        client = sdk("client",False)/"examples/client"
         server_lib = sdk("server",False)/"lib/libsshhs_server.so"
         p = port()
-        server = [sys.executable, "-B", ROOT/"Server Bibliothek/beispiel/hotstone-testserver.py", "--library",server_lib,
+        server = [sys.executable, "-B", ROOT/"server/examples/hotstone-testserver.py", "--library",server_lib,
                   "--public-key",work/"user.pub","--host-key",work/"host","--port",str(p),"--ask-passphrase"]
         diags = []
         with listening(server, work, passphrase=marker):

@@ -21,7 +21,7 @@ def main():
     if not sys.platform.startswith("linux") or os.geteuid() != 0:
         parser.error("Use an isolated Linux test environment with root and an ordinary worker account.")
     account = pwd.getpwnam(args.worker_user)
-    source = Path(__file__).resolve().parents[1] / "Server Bibliothek/beispiel/hotstone-testserver.py"
+    source = Path(__file__).resolve().parents[1] / "server/examples/hotstone-testserver.py"
     with tempfile.TemporaryDirectory() as name:
         base = Path(name)
         base.chmod(0o711)

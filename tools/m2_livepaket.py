@@ -12,16 +12,13 @@ NAME = "hotstone-0.3.0-linux-x64"
 
 def main():
     files = {}
-    for folder, role in (
-        ("Client Bibiliothek", "client"),
-        ("Server Bibliothek", "server"),
-    ):
-        sdk = ROOT / folder / "paket/m2/linux-x64"
+    for role in ("client", "server"):
+        sdk = ROOT / role / "packages/m2/linux-x64"
         for source in sdk.rglob("*"):
             if source.is_file():
                 files[role + "/" + source.relative_to(sdk).as_posix()] = source
     for name in ("m2_test.py", "m1_test.py"):
-        files[name] = ROOT / "werkzeuge" / name
+        files[name] = ROOT / "tools" / name
     files["m1_sshd.py"] = ROOT / "tests/m1_sshd.py"
     files["README.md"] = ROOT / "docs/m2/Linux-Livetest.md"
     destination = ROOT / "docs/m2" / (NAME + "-livetest.tar.gz")
@@ -34,7 +31,7 @@ def main():
         def add(name, data):
             info = tarfile.TarInfo(NAME + "/" + name)
             info.size = len(data)
-            info.mode = 0o755 if "/beispiel/" in name else 0o644
+            info.mode = 0o755 if "/examples/" in name else 0o644
             archive.addfile(info, io.BytesIO(data))
 
         manifest = []

@@ -111,7 +111,7 @@ def main():
         flush=True,
     )
     for name in sorted(tests):
-        source = ROOT / "kern/tests" / (name + ".rs")
+        source = ROOT / "core/tests" / (name + ".rs")
         print(
             name,
             "corpus_sha256",
@@ -120,7 +120,7 @@ def main():
         )
         print(
             "reader_sha256",
-            hashlib.sha256((ROOT / "kern/src/packet.rs").read_bytes()).hexdigest(),
+            hashlib.sha256((ROOT / "core/src/packet.rs").read_bytes()).hexdigest(),
         )
         print(
             "binary_sha256",

@@ -12,7 +12,7 @@ from email.parser import Parser
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "werkzeuge"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import apt_quelle as apt
 
 KEY_SHA256 = "432c916abff55fffadb4998b232b398ae51b8a160ec937febfd251cc38e4b2b6"
@@ -78,8 +78,9 @@ def check_sdks(repo, key, work, release):
             assert contents.read("include/libsshHS.h") == (apt.ROOT / "include/libsshHS.h").read_bytes()
             assert all(i.date_time == (1980, 1, 1, 0, 0, 0) for i in contents.infolist())
             if "linux-x64" in name:
-                driver = "beispiel/" + ("client" if "-client-" in name else "server")
-                assert (contents.getinfo(driver).external_attr >> 16) & 0o111 == 0o111
+                driver = "examples/" + ("client" if "-client-" in name else "server")
+                member = apt.sdk_archive_member(driver, release)
+                assert (contents.getinfo(member).external_attr >> 16) & 0o111 == 0o111
         names.add(name)
     assert names == {f"libsshhs-{role}-{release}-{platform}.zip"
                      for role in ("client", "server") for platform in ("linux-x64", "windows-x64")}
@@ -87,7 +88,7 @@ def check_sdks(repo, key, work, release):
     roots = {}
     for role, folder in apt.m0.ROLES.items():
         root = work / "retimed" / role
-        relative = Path("paket") / apt.m0.sdk_milestone(release)
+        relative = Path("packages") / apt.m0.sdk_milestone(release)
         shutil.copytree(folder / relative, root / relative)
         for path in (root / relative).rglob("*"):
             if path.is_file():

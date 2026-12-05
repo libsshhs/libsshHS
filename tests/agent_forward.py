@@ -20,7 +20,7 @@ from m3_host_identity import listening
 
 def client_case(work, sock, library, source):
     from cryptography.hazmat.primitives import serialization
-    driver = runpy.run_path(str(source.parents[1] / "Client Bibiliothek/beispiel/hotstone-sk-client.py"))
+    driver = runpy.run_path(str(source.parents[1] / "client/examples/hotstone-sk-client.py"))
     lib = driver["load_api"](library)
     lib.libsshHS_client_set_agent_forward.argtypes = [C.c_void_p]
     key = serialization.load_ssh_private_key((work / "user").read_bytes(), password=None)
@@ -84,7 +84,7 @@ def client_case(work, sock, library, source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    source = Path(__file__).resolve().parents[1] / "Server Bibliothek/beispiel"
+    source = Path(__file__).resolve().parents[1] / "server/examples"
     parser.add_argument("--library", type=Path, required=True)
     parser.add_argument("--client-library", type=Path)
     args = parser.parse_args()

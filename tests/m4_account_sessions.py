@@ -76,7 +76,7 @@ def run(windows):
     path = winpath if windows else str
     python = "python.exe" if windows else sys.executable
     directory = sdk("server", windows)
-    example = directory / ("bin" if windows else "beispiel") / "hotstone-testserver.py"
+    example = directory / ("bin" if windows else "examples") / "hotstone-testserver.py"
     library = directory / ("bin/sshhs_server.dll" if windows else "lib/libsshhs_server.so")
     with tempfile.TemporaryDirectory(prefix=".hs-p21-", dir=Path.home()) as tmp:
         work = Path(tmp)

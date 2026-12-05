@@ -90,7 +90,7 @@ def main():
                                 ]
                             )
                         )
-    (Path(__file__).resolve().parents[1] / "kern/tests/m2_vectors.txt").write_text(
+    (Path(__file__).resolve().parents[1] / "core/tests/m2_vectors.txt").write_text(
         "\n".join(rows) + "\n", encoding="ascii"
     )
 

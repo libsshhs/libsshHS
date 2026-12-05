@@ -19,7 +19,7 @@ def cross(windows, output):
             for suffix in (".seed", ".pub.raw"):
                 shutil.copyfile(keys/(key+suffix), work/(key+suffix))
         def executable(role, win):
-            return sdk(role, win) / ("bin" if win else "beispiel") / (role + (".exe" if win else ""))
+            return sdk(role, win) / ("bin" if win else "examples") / (role + (".exe" if win else ""))
         args = ["hotstone", "hotstone-m1", "stdio", "host.pub.raw"]
         env = {**os.environ, "HS_M2":"1", "WSLENV":"HS_M2:" + os.environ.get("WSLENV","")}
         with (
@@ -50,7 +50,7 @@ def main():
     for version in ("9.9p2", "10.0p1", "10.6p2"):
         ref = args.references/version
         for mode, flags in (("default", ["--live"]), ("pairs", [])):
-            cmd = [sys.executable, "-B", ROOT/"werkzeuge/m2_test.py", "--sdk-version", m0.source_version(),
+            cmd = [sys.executable, "-B", ROOT/"tools/m2_test.py", "--sdk-version", m0.source_version(),
                    "--ssh", ref/"ssh", "--sshd", ref/"sshd", *flags, *(["--windows"] if args.windows else [])]
             with (args.out/f"{platform}-{version}-{mode}.log").open("w") as log:
                 sp.run(cmd, stdout=log, stderr=sp.STDOUT, check=True, timeout=360)

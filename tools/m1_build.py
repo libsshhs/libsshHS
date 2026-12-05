@@ -17,7 +17,7 @@ WIN = m0.WINDOWS
 
 
 def notices(sdk, metadata, openssl_notice):
-    shutil.copytree(ROOT / "docs/lizenzen", sdk / "lizenzen")
+    shutil.copytree(ROOT / "docs/licenses", sdk / "licenses")
     for pkg in metadata["packages"]:
         if pkg["source"] is None:
             continue
@@ -29,12 +29,12 @@ def notices(sdk, metadata, openssl_notice):
         ]
         if not files:
             raise RuntimeError(f"License text missing for {pkg['name']}")
-        dst = sdk / "lizenzen" / (pkg["name"] + "-" + pkg["version"])
+        dst = sdk / "licenses" / (pkg["name"] + "-" + pkg["version"])
         dst.mkdir()
         for source in files:
             shutil.copyfile(source, dst / source.name)
     if openssl_notice:
-        shutil.copyfile(openssl_notice, sdk / "lizenzen" / "OpenSSL.txt")
+        shutil.copyfile(openssl_notice, sdk / "licenses" / "OpenSSL.txt")
 
 
 def main():
@@ -49,7 +49,7 @@ def main():
     )
     args = parser.parse_args()
     if sys.platform.startswith("linux") or args.native_analysis:
-        subprocess.run([sys.executable, "-B", str(ROOT / "werkzeuge/native_analyse.py")], check=True)
+        subprocess.run([sys.executable, "-B", str(ROOT / "tools/native_analyse.py")], check=True)
     version = m0.source_version()
     milestone = m0.sdk_milestone(version)
     build = (args.output.resolve() if args.output else ROOT) / "build" / milestone / PLATFORM
@@ -119,22 +119,22 @@ def main():
             sdk = stage / role
             m0.install_files(sdk)
             if role == "client":
-                example_dir = sdk / "beispiel"
+                example_dir = sdk / "examples"
                 example_dir.mkdir(exist_ok=True)
-                shutil.copyfile(src / "beispiel/hotstone-sk-client.py", example_dir / "hotstone-sk-client.py")
-                shutil.copyfile(src / "beispiel/hotstone-session.py", example_dir / "hotstone-session.py")
-                shutil.copyfile(src / "beispiel/hotstone-forward.py", example_dir / "hotstone-forward.py")
-                shutil.copyfile(src / "beispiel/agent_protocol.py", example_dir / "agent_protocol.py")
-                shutil.copyfile(m0.ROLES["server"] / "beispiel/forward_endpoints.py", example_dir / "forward_endpoints.py")
-                shutil.copyfile(src / "beispiel/exec.c", example_dir / "exec.c")
+                shutil.copyfile(src / "examples/hotstone-sk-client.py", example_dir / "hotstone-sk-client.py")
+                shutil.copyfile(src / "examples/hotstone-session.py", example_dir / "hotstone-session.py")
+                shutil.copyfile(src / "examples/hotstone-forward.py", example_dir / "hotstone-forward.py")
+                shutil.copyfile(src / "examples/agent_protocol.py", example_dir / "agent_protocol.py")
+                shutil.copyfile(m0.ROLES["server"] / "examples/forward_endpoints.py", example_dir / "forward_endpoints.py")
+                shutil.copyfile(src / "examples/exec.c", example_dir / "exec.c")
             else:
-                example_dir = sdk / ("bin" if WIN else "beispiel")
+                example_dir = sdk / ("bin" if WIN else "examples")
                 example_dir.mkdir(exist_ok=True)
-                shutil.copyfile(src / "beispiel/hotstone-testserver.py", example_dir / "hotstone-testserver.py")
-                shutil.copyfile(src / "beispiel/sftp_root.py", example_dir / "sftp_root.py")
-                shutil.copyfile(src / "beispiel/forward_endpoints.py", example_dir / "forward_endpoints.py")
+                shutil.copyfile(src / "examples/hotstone-testserver.py", example_dir / "hotstone-testserver.py")
+                shutil.copyfile(src / "examples/sftp_root.py", example_dir / "sftp_root.py")
+                shutil.copyfile(src / "examples/forward_endpoints.py", example_dir / "forward_endpoints.py")
                 if WIN:
-                    shutil.copyfile(src / "beispiel/host_signer_windows.py", example_dir / "host_signer_windows.py")
+                    shutil.copyfile(src / "examples/host_signer_windows.py", example_dir / "host_signer_windows.py")
             notices(sdk, meta, args.openssl_notice)
             name = m0.shared_name(role)
             m0.install_library(role, target / "release" / name, sdk)
@@ -163,7 +163,7 @@ def main():
             packages[role] = external / role
             shutil.copytree(sdk, packages[role])
             external_source = external / (role + ".c")
-            shutil.copyfile(src / "beispiel/einbetten.c", external_source)
+            shutil.copyfile(src / "examples/einbetten.c", external_source)
             with (build / f"{role}-build.log").open("w", encoding="utf-8") as log:
                 run = m0.Run(build, log)
                 for sanitize in (False, True):
@@ -191,8 +191,8 @@ def main():
                     if env.get("OPENSSL_LIB_DIR"):
                         libs.append("-L" + env["OPENSSL_LIB_DIR"])
                     libs.append("-lcrypto")
-                m0.compile_native(run, src / "beispiel/m1.c", exe, includes, libs)
-                probe = sdk / ("bin" if WIN else "beispiel") / exe.name
+                m0.compile_native(run, src / "examples/m1.c", exe, includes, libs)
+                probe = sdk / ("bin" if WIN else "examples") / exe.name
                 probe.parent.mkdir(exist_ok=True)
                 shutil.copyfile(exe, probe)
                 if not WIN:
@@ -206,7 +206,7 @@ def main():
         # A failed check must leave the previously published SDKs in place.
         for role, src in m0.ROLES.items():
             base = args.output.resolve() / src.name if args.output else src
-            m0.publish(stage / role, base / "paket" / milestone / PLATFORM)
+            m0.publish(stage / role, base / "packages" / milestone / PLATFORM)
 
 
 if __name__ == "__main__":

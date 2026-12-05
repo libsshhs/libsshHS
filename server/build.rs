@@ -7,10 +7,10 @@ fn main() {
         if let Some(include) = std::env::var_os("OPENSSL_INCLUDE_DIR") {
             build.include(include);
         }
-        for object in build.file("../kern/openssl_init_crypto.c").compile_intermediates() {
+        for object in build.file("../core/openssl_init_crypto.c").compile_intermediates() {
             println!("cargo:rustc-cdylib-link-arg={}", object.display());
         }
-        println!("cargo:rerun-if-changed=../kern/openssl_init_crypto.c");
+        println!("cargo:rerun-if-changed=../core/openssl_init_crypto.c");
         println!("cargo:rustc-cdylib-link-arg=-Wl,--wrap=OPENSSL_init_ssl");
         println!("cargo:rustc-cdylib-link-arg=-Wl,-soname,libsshhs_server.so.1");
     }
