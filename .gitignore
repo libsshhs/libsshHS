@@ -1,0 +1,29 @@
+# Never publish credentials.
+/Website/Zugangsdaten.txt
+
+# Build trees, caches and test work directories.
+/build/
+/target/
+__pycache__/
+.ruff_cache/
+.hotstone-livetest.*/
+desktop.ini
+
+# Binaries and delivered archives. They belong in releases.
+*.so
+*.so.*
+*.dll
+*.exe
+*.lib
+*.exp
+*.pdb
+*.obj
+*.o
+*.deb
+*.zip
+*.tar.gz
+
+# Executables in the role SDKs have no extension on Linux.
+/*/paket/**/beispiel/client
+/*/paket/**/beispiel/server
+/*/paket/**/beispiel/einbetten
