@@ -1,6 +1,9 @@
 # Never publish credentials.
 /Website/Zugangsdaten.txt
 
+# Local project requirements are excluded from publication.
+Anforderungen.txt
+
 # Build trees, caches and test work directories.
 /build/
 /target/

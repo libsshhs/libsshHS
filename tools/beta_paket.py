@@ -22,6 +22,7 @@ def audit_sources(work, version):
         files.update(p for p in folder.rglob("*") if p.is_file() and p.suffix in suffixes)
     files.update((ROOT/"core/tests").glob("*.txt"))
     files.update(p for p in (ROOT/"docs/licenses").rglob("*") if p.is_file())
+    files = {path for path in files if path.name.casefold() != "anforderungen.txt"}
     parent = work/"sources"
     parent.mkdir()
     archive = parent/f"libsshHS-{version}-Pruefquellen.zip"
