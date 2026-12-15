@@ -1,0 +1,43 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+if [ "${1:-}" = configure ]; then
+    # A chrootless image package operation must never touch host accounts or
+    # services. sysusers will materialize the identity at first service start.
+    if [ -n "${DPKG_ROOT:-}" ] && ! [ "$DPKG_ROOT" -ef / ]; then
+        rm -f -- "$DPKG_ROOT/var/lib/hotstone-login/package-changing"
+        exit 0
+    fi
+    systemd-sysusers /usr/lib/sysusers.d/hotstone-login.conf
+    /usr/bin/python3 -I -B - <<'PY'
+from pathlib import Path
+import pwd
+import stat
+account = pwd.getpwnam('hotstone-transport')
+if account.pw_uid == 0 or account.pw_gid == 0 or account.pw_shell not in ('/usr/sbin/nologin', '/sbin/nologin') or account.pw_dir != '/nonexistent':
+    raise SystemExit('hotstone-transport must be a separate locked system identity')
+# On minimal Debian 13, libpam-lastlog2 can be installed without the
+# lastlog2 utility that normally provides this directory. Leave the database
+# itself to PAM and never change permissions on pre-existing objects.
+directory = Path('/var/lib/lastlog')
+for path in (*reversed(directory.parents), directory):
+    if path == directory:
+        path.mkdir(mode=0o755, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise SystemExit(f'Unsafe login history directory: {path}')
+try:
+    info = (directory / 'lastlog2.db').lstat()
+except FileNotFoundError:
+    pass
+else:
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or info.st_mode & 0o022:
+        raise SystemExit('Unsafe /var/lib/lastlog/lastlog2.db')
+PY
+    if [ "${SYSTEMD_OFFLINE:-0}" != 1 ] && [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+    fi
+    # Cleared only after package configuration succeeded. preinst/prerm and
+    # handover use this marker to exclude unsafe concurrent package transitions.
+    rm -f -- /var/lib/hotstone-login/package-changing
+fi

@@ -1,0 +1,2 @@
+/etc/pam.d/hotstone-login
+/etc/dpkg/dpkg.cfg.d/20-hotstone-handover

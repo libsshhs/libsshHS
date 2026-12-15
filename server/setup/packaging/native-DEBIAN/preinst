@@ -1,0 +1,165 @@
+#!/bin/sh
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+case "${1:-}" in
+    install|upgrade)
+        pending="${DPKG_ROOT:-}/var/lib/hotstone-login/openssh-pending.json"
+        if [ -e "$pending" ] || [ -L "$pending" ]; then
+            echo 'HotStone: Eine offene OpenSSH-Übergabe muss vor dem Paketwechsel wiederhergestellt werden.' >&2
+            echo 'HotStone: Restore the pending OpenSSH handover before changing this package.' >&2
+            echo 'Run: sudo hotstone-login-setup --rollback-openssh' >&2
+            exit 1
+        fi
+        # Python is declared as Pre-Depends. Serialize with the setup lock,
+        # then keep a durable marker until postinst completes successfully.
+        /usr/bin/python3 -I -B - <<'PY'
+import fcntl
+import os
+from pathlib import Path
+import stat
+import subprocess
+import tempfile
+
+root = Path(os.environ.get('DPKG_ROOT') or '/')
+if not root.is_absolute() or '..' in root.parts:
+    raise SystemExit('HotStone: DPKG_ROOT must be an absolute root directory.')
+owner = os.geteuid()
+state = root / 'var/lib/hotstone-login'
+lock = root / 'run/hotstone-login-setup.lock'
+
+def directory(path, mode=0o755):
+    if path != root:
+        directory(path.parent)
+    if not path.exists():
+        path.mkdir(mode=mode)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != owner or info.st_mode & 0o022:
+        raise SystemExit('HotStone: untrusted state or lock directory.')
+
+directory(lock.parent)
+fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+info = os.fstat(fd)
+if not stat.S_ISREG(info.st_mode) or info.st_uid != owner or info.st_nlink != 1 or info.st_mode & 0o022:
+    raise SystemExit('HotStone: untrusted setup lock.')
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    # The installer may invoke dpkg while retaining the same kernel FLOCK.
+    # A variable or a claimed PID is insufficient: verify real root ancestry.
+    ancestors, pid = set(), os.getppid()
+    for _ in range(64):
+        if pid <= 1 or pid in ancestors:
+            break
+        proc = Path('/proc') / str(pid)
+        data = (proc / 'status').read_text()
+        uids = next(line for line in data.splitlines() if line.startswith('Uid:'))
+        if {int(value) for value in uids.split()[1:]} != {owner}:
+            break
+        ancestors.add(pid)
+        pid = int((proc / 'stat').read_text().rpartition(') ')[2].split()[1])
+    owned = False
+    for line in Path('/proc/locks').read_text().splitlines():
+        fields = line.split()
+        if len(fields) < 8 or fields[1:4] != ['FLOCK', 'ADVISORY', 'WRITE']:
+            continue
+        major, minor, inode = fields[5].split(':')
+        if (int(fields[4]) in ancestors and fields[6:8] == ['0', 'EOF']
+                and (int(major, 16), int(minor, 16), int(inode)) == (os.major(info.st_dev), os.minor(info.st_dev), info.st_ino)):
+            owned = True
+            break
+    if not owned:
+        raise SystemExit('HotStone: setup is active; finish it before changing the package.')
+
+# BEGIN SHARED RUNTIME GUARD (same implementation as runtime_identity.py)
+CODE_LOCK = Path('/run/hotstone-login-code.lock')
+
+SYSTEMD = Path('/run/systemd/system')
+
+SYSTEMCTL = '/usr/bin/systemctl'
+
+UPGRADE_MESSAGE = (
+    'HotStone: running program code must not be replaced. '
+    'Use the bundled install.sh from an independently verified OpenSSH session '
+    'or a server console; it checks access and stops HotStone before the update. '
+    'Do not stop the service from your only HotStone session. / '
+    'Laufenden Programmcode nicht ersetzen. install.sh über einen unabhängigen '
+    'OpenSSH-Zugang oder die Serverkonsole starten. HotStone nicht aus dem '
+    'einzigen HotStone-Zugang stoppen.'
+)
+
+def _lock_file(path, owner):
+    path = Path(path)
+    info = path.parent.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != owner or info.st_mode & 0o022:
+        raise PermissionError('Untrusted runtime code lock directory')
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+    info = os.fstat(fd)
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != owner or info.st_nlink != 1
+            or info.st_mode & 0o077):
+        os.close(fd)
+        raise PermissionError('Untrusted runtime code lock')
+    return fd
+
+def require_stopped_units(*, systemd=SYSTEMD, run=subprocess.run):
+    """The active-state check also covers older supervisors without the lease."""
+    if not Path(systemd).is_dir():
+        return
+    command = [SYSTEMCTL, 'list-units', '--all', '--plain', '--no-legend', '--no-pager', 'hotstone-login@*.service']
+    result = run(command, capture_output=True, text=True, timeout=10)
+    if result.returncode:
+        raise RuntimeError('Cannot establish HotStone service state before package change')
+    units = {'hotstone-login.service', 'hotstone-login.socket'}
+    for line in result.stdout.splitlines():
+        name = line.split()[0]
+        if not (name.startswith('hotstone-login@') and name.endswith('.service')):
+            raise RuntimeError('Unexpected HotStone instance status')
+        units.add(name)
+    for unit in sorted(units):
+        result = run([SYSTEMCTL, 'show', '--no-pager', '--property=LoadState,ActiveState,MainPID,ControlPID', unit],
+                     capture_output=True, text=True, timeout=10)
+        if result.returncode:
+            raise RuntimeError('Cannot establish HotStone service state before package change')
+        fields = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+        if (fields.get('LoadState') not in ('loaded', 'not-found', 'masked')
+                or fields.get('ActiveState') not in ('inactive', 'failed')
+                or fields.get('MainPID', '0') != '0' or fields.get('ControlPID', '0') != '0'):
+            raise RuntimeError(UPGRADE_MESSAGE)
+# END SHARED RUNTIME GUARD
+
+code_fd = None
+if root.samefile(Path("/")):
+    code_fd = _lock_file(CODE_LOCK, owner)
+    try:
+        fcntl.flock(code_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit(UPGRADE_MESSAGE)
+    require_stopped_units()
+
+pending = state / 'openssh-pending.json'
+if pending.exists() or pending.is_symlink():
+    raise SystemExit('HotStone: run hotstone-login-setup --rollback-openssh before changing the package.')
+directory(state, 0o700)
+with tempfile.NamedTemporaryFile(dir=state, prefix='.native-package-changing-', delete=False) as stream:
+    temporary = Path(stream.name)
+    try:
+        stream.write(b'libsshhs-server1 HotStone native package configuration is incomplete\n')
+        stream.flush()
+        os.fchmod(stream.fileno(), 0o600)
+        os.fsync(stream.fileno())
+        os.replace(temporary, state / 'native-package-changing')
+        parent = os.open(state, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
+    finally:
+        temporary.unlink(missing_ok=True)
+os.close(fd)
+if code_fd is not None:
+    os.close(code_fd)
+PY
+        ;;
+esac
+exit 0

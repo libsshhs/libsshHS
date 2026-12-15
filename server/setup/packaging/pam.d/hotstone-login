@@ -1,0 +1,28 @@
+# HotStone post-publickey login policy, Debian 13.
+# Called by the privileged authenticated session monitor, never by pre-auth.
+# No password authentication or password-change conversation is supported.
+
+# An unrelated caller of pam_authenticate must never obtain passwordless
+# authentication through this service. HotStone calls account/session only.
+auth       required     pam_deny.so
+
+account    required     pam_nologin.so
+account    required     pam_access.so
+@include common-account
+
+# Clear any inherited SELinux context before running other session modules.
+session [success=ok ignore=ignore module_unknown=ignore default=bad] pam_selinux.so close
+session    required     pam_loginuid.so
+session    optional     pam_keyinit.so force revoke
+session    required     pam_limits.so
+session    required     pam_env.so
+session    required     pam_env.so envfile=/etc/default/locale
+# libpam-wtmpdb installs one common-session entry (skip_if=sshd does not
+# exclude hotstone-login). Do not add a second pam_wtmpdb line here: that
+# creates duplicate records and loses the first logout ID in Debian 13.
+# The runtime validates the active stack without rewriting local PAM policy;
+# the setup's production probe verifies an actual completed wtmpdb record.
+@include common-session
+# libpam-lastlog2 is a package dependency.  Record login without terminal text.
+session    required     pam_lastlog2.so silent
+session [success=ok ignore=ignore module_unknown=ignore default=bad] pam_selinux.so open

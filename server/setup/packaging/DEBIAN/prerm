@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+case "${1:-}" in
+    remove|deconfigure|upgrade)
+        pending="${DPKG_ROOT:-}/var/lib/hotstone-login/openssh-pending.json"
+        if [ -e "$pending" ] || [ -L "$pending" ]; then
+            echo 'HotStone: OpenSSH recovery is pending; package removal/upgrade is blocked.' >&2
+            echo 'Zuerst ausführen / Run first: sudo hotstone-login-setup --rollback-openssh' >&2
+            exit 1
+        fi
+        ;;
+esac
+case "${1:-}" in
+    upgrade)
+        if [ -z "${DPKG_ROOT:-}" ] || [ "${DPKG_ROOT:-}" -ef / ]; then
+            /usr/bin/python3 -I -B /usr/lib/hotstone-login/runtime_identity.py --package-check
+        fi
+        ;;
+esac
+case "${1:-}" in
+    remove|deconfigure)
+        if [ -z "${DPKG_ROOT:-}" ] || [ "${DPKG_ROOT:-}" -ef / ]; then
+            /usr/bin/python3 -I -B /usr/lib/hotstone-login/setup_recovery_package.py --remove
+        fi
+        ;;
+esac
+exit 0

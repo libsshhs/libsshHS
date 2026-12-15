@@ -1,0 +1,22 @@
+      .--------.         _   _       _   ____  _
+     /  .----.  \       | | | | ___ | |_/ ___|| |_ ___  _ __   ___
+    |  |      |  |      | |_| |/ _ \| __\___ \| __/ _ \| '_ \ / _ \
+  .-'--'------'--'-.    |  _  | (_) | |_ ___) | || (_) | | | |  __/
+  |        )       |    |_| |_|\___/ \__|____/ \__\___/|_| |_|\___|
+  |     ) /(       |
+  |    ( /  )      |    SSH-2 PUBLIC-KEY LOGIN
+  |     \__/       |    AUTHENTICATION SUCCESSFUL
+  '----------------'
+
+Server hostname       {hostname}
+Host key fingerprint  {fingerprint}
+Authenticated user    {user}
+
+HotStone verified your public-key signature for this account.
+SSH-2 encrypts session traffic and checks its integrity in both directions.
+
+SECURITY NOTICE
+An unexpected host key change can indicate server impersonation.
+Before accepting a replacement key, confirm its fingerprint with the
+server administrator through an independent channel.
+

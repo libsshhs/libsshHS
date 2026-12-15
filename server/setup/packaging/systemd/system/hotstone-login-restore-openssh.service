@@ -1,0 +1,13 @@
+[Unit]
+Description=Restore the previous OpenSSH access after an unconfirmed HotStone handover
+ConditionPathExists=/var/lib/hotstone-login/openssh-pending.json
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/hotstone-login-setup --rollback-openssh
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

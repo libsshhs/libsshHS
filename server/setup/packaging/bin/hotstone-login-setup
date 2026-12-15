@@ -1,0 +1,3 @@
+#!/bin/sh
+for arg do case "$arg" in --authorize|--authorize=*) exec /usr/bin/python3 -I -B /usr/lib/hotstone-login/enroll.py "$@" ;; esac; done
+exec /usr/bin/python3 -I -B /usr/lib/hotstone-login/installer.py "$@"

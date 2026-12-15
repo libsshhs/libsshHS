@@ -1,0 +1,752 @@
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -528,7 +528,7 @@
+
+ [[package]]
+ name = "sshhs-client"
+-version = "0.12.0-beta.3"
++version = "0.12.0-beta.3+hotstone.1"
+ dependencies = [
+  "cc",
+  "sshhs-core",
+@@ -536,7 +536,7 @@
+
+ [[package]]
+ name = "sshhs-core"
+-version = "0.12.0-beta.3"
++version = "0.12.0-beta.3+hotstone.1"
+ dependencies = [
+  "base64ct",
+  "bcrypt-pbkdf",
+@@ -551,7 +551,7 @@
+
+ [[package]]
+ name = "sshhs-server"
+-version = "0.12.0-beta.3"
++version = "0.12.0-beta.3+hotstone.1"
+ dependencies = [
+  "cc",
+  "sshhs-core",
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -3,7 +3,7 @@
+ resolver = "2"
+
+ [workspace.package]
+-version = "0.12.0-beta.3"
++version = "0.12.0-beta.3+hotstone.1"
+ edition = "2021"
+ license = "BSD-3-Clause"
+ publish = false
+--- a/core/src/abi_tests.rs
++++ b/core/src/abi_tests.rs
+@@ -149,7 +149,7 @@
+         assert_eq!(t_next(&mut ctx, event.as_mut_ptr()), Kind::Write as i32);
+         let event = event.assume_init();
+         let ident = std::slice::from_raw_parts(event.data, event.length);
+-        assert!(ident.starts_with(b"SSH-2.0-HotStone_"));
++        assert_eq!(ident, b"SSH-2.0-HotStone\r\n");
+         let mut legacy = MaybeUninit::<crate::profile::LegacyInfo>::uninit();
+         assert_eq!(size_of::<crate::profile::LegacyInfo>(), 20);
+         assert_eq!(t_legacy_info(&ctx, legacy.as_mut_ptr()), 0);
+--- a/core/src/connection.rs
++++ b/core/src/connection.rs
+@@ -401,7 +401,14 @@
+                         && (cfg.user_ca.is_none()
+                             || wire.port.ask(Kind::UserCertificate, blob.to_vec(), 1).await == [1])
+                 };
+-                if approved && (cfg.accounts.is_empty()
++                let broker_approved = if approved && cfg.policy.flags & 4 != 0 {
++                    let mut proof = Vec::new();
++                    string(&mut proof, id);
++                    string(&mut proof, &msg[..end]);
++                    string(&mut proof, signature);
++                    wire.port.ask(Kind::AuthenticationProof, proof, 1).await == [1]
++                } else { approved };
++                if broker_approved && (cfg.accounts.is_empty()
+                     || wire.port.ask(Kind::AuthenticatedAccount, username.to_vec(), 1).await == [1])
+                 {
+                     wire.send(&[52]).await?;
+@@ -708,6 +715,10 @@
+     }
+     f.end()
+ }
++
++#[cfg(test)]
++#[path = "privsep_tests.rs"]
++mod privsep_tests;
+
+ #[cfg(test)]
+ mod tests {
+--- /dev/null
++++ b/core/src/privsep_tests.rs
+@@ -0,0 +1,545 @@
++//! Privsep regressions through the real SSH transport and authentication state machines.
++//!
++//! The peer and broker exchange only the public polling ABI events. The fixture
++//! parses the observed SSH strings independently, hashes the actual broker bytes
++//! with OpenSSL, and lets the encrypted client verify the resulting host signature.
++//! No production transcript/authentication helper is used as the expected result.
++use super::*;
++use crate::profile::Policy;
++use crate::session::{Kind, Port, Session};
++use openssl::pkey::{Id, PKey, Private};
++use openssl::sha::{sha256, sha512};
++use openssl::sign::{Signer, Verifier};
++use std::cell::{Cell, RefCell};
++use std::collections::VecDeque;
++use std::future::Future;
++use std::rc::Rc;
++
++fn private(seed: u8) -> PKey<Private> {
++    PKey::private_key_from_raw_bytes(&[seed; 32], Id::ED25519).unwrap()
++}
++
++fn settings(server: bool, kex: u32, privsep: bool) -> Settings {
++    Settings {
++        route: None,
++        ping: Rc::default(),
++        sftp_pipeline: None,
++        accounts: Vec::new(),
++        agent_forward: false,
++        remote_forward: None,
++        sftp: false,
++        rekey_requested: Rc::new(Cell::new(false)),
++        channels: None,
++        security_key: None,
++        revoked_certificates: Vec::new(),
++        host_authority: None,
++        user_ca: None,
++        poll_input: true,
++        policy: Policy {
++            flags: if server && privsep { 4 } else { 0 },
++            kex_mask: kex,
++            cipher_mask: 2,
++            auth_attempts: 1,
++            ..Policy::default()
++        },
++        info: Rc::default(),
++        user: b"operator".to_vec(),
++        command: b"unused".to_vec(),
++        host_key: private(41).raw_public_key().unwrap().try_into().unwrap(),
++        user_key: private(42).raw_public_key().unwrap().try_into().unwrap(),
++        host_known: true,
++    }
++}
++
++fn put_string(out: &mut Vec<u8>, value: &[u8]) {
++    out.extend_from_slice(&(value.len() as u32).to_be_bytes());
++    out.extend_from_slice(value);
++}
++
++fn strings(mut bytes: &[u8], count: usize) -> Vec<Vec<u8>> {
++    let mut fields = Vec::new();
++    for _ in 0..count {
++        assert!(bytes.len() >= 4, "truncated SSH length");
++        let length = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
++        assert!(length <= bytes.len() - 4, "truncated SSH field");
++        fields.push(bytes[4..4 + length].to_vec());
++        bytes = &bytes[4 + length..];
++    }
++    assert!(bytes.is_empty(), "trailing bytes or duplicate secret length");
++    fields
++}
++
++fn digest(transcript: &[u8]) -> Vec<u8> {
++    match transcript[0] {
++        1 => sha256(&transcript[1..]).to_vec(),
++        2 => sha512(&transcript[1..]).to_vec(),
++        selector => panic!("unexpected broker hash selector {selector}"),
++    }
++}
++
++fn signature(seed: u8, data: &[u8]) -> Vec<u8> {
++    Signer::new_without_digest(&private(seed))
++        .unwrap()
++        .sign_oneshot_to_vec(data)
++        .unwrap()
++}
++
++#[derive(Default)]
++struct Observed {
++    client_id: Vec<u8>,
++    server_id: Vec<u8>,
++    client_authenticated: bool,
++    server_authenticated: bool,
++    client_exchanges: u32,
++    server_exchanges: u32,
++}
++
++#[derive(Clone, Copy, PartialEq)]
++enum Flow {
++    Handshake,
++    Authenticate,
++    ForgedSignature,
++    Rekey,
++}
++
++struct Peer {
++    session: Session,
++    server: bool,
++    inbox: VecDeque<u8>,
++    result: Option<i32>,
++    pending: Option<i32>,
++    version: Vec<u8>,
++    initial_kexinit: Vec<u8>,
++    signed_user_requests: Vec<Vec<u8>>,
++}
++
++fn peer<F>(server: bool, script: impl FnOnce(Port) -> F) -> Peer
++where
++    F: Future<Output = Result<u32>> + 'static,
++{
++    let port = Port::default();
++    Peer {
++        session: Session::for_test(port.clone(), Box::pin(script(port))),
++        server,
++        inbox: VecDeque::new(),
++        result: None,
++        pending: None,
++        version: Vec::new(),
++        initial_kexinit: Vec::new(),
++        signed_user_requests: Vec::new(),
++    }
++}
++
++#[derive(Default)]
++struct Broker {
++    hold: Option<Kind>,
++    cookie: Vec<Vec<u8>>,
++    transcripts: Vec<Vec<u8>>,
++    proofs: Vec<Vec<u8>>,
++    signatures: Vec<Vec<u8>>,
++    auth_reply: u8,
++    wrong_digest: bool,
++    wrong_signer: bool,
++}
++
++impl Peer {
++    fn step(&mut self, recipient: &mut Peer, broker: &mut Broker) -> bool {
++        if self.result.is_some() {
++            return false;
++        }
++        let (kind, event) = self.session.poll_event();
++        if kind <= 0 {
++            self.result = Some(kind);
++            self.pending = None;
++            return true;
++        }
++        let fresh = self.pending != Some(kind);
++        self.pending = Some(kind);
++        let mut reply = Vec::new();
++        if kind == Kind::Read as i32 {
++            // Actual encrypted packets also cross partial-read boundaries.
++            let count = self.inbox.len().min(event.length).min(7);
++            if count == 0 {
++                return false;
++            }
++            reply.extend(self.inbox.drain(..count));
++        } else {
++            let data = unsafe { std::slice::from_raw_parts(event.data, event.length) };
++            if kind == Kind::Write as i32 {
++                if self.version.is_empty() {
++                    assert!(data.starts_with(b"SSH-2.0-"));
++                    self.version = data.strip_suffix(b"\r\n").unwrap().to_vec();
++                } else if self.initial_kexinit.is_empty() {
++                    // Inspect the initial unencrypted frame exactly as delivered to
++                    // the peer, without calling the production SSH packet parser.
++                    let length = u32::from_be_bytes(data[..4].try_into().unwrap()) as usize;
++                    let padding = data[4] as usize;
++                    assert_eq!(length + 4, data.len());
++                    assert!(padding >= 4 && length > padding + 1);
++                    self.initial_kexinit = data[5..data.len() - padding].to_vec();
++                    assert_eq!(self.initial_kexinit[0], 20);
++                }
++                recipient.inbox.extend(data);
++            } else if kind == Kind::Trust as i32 {
++                assert!(!self.server);
++                assert_eq!(data, private(41).raw_public_key().unwrap());
++            } else if kind == Kind::Sign as i32 {
++                if !self.server {
++                    self.signed_user_requests.push(data.to_vec());
++                }
++                reply = signature(if self.server { 41 } else { 42 }, data);
++            } else if kind == Kind::BrokerCookie as i32 {
++                assert!(self.server && data.is_empty());
++                if fresh {
++                    let round = broker.cookie.len() as u8;
++                    broker.cookie.push((0..16).map(|i| 0xa0 + i + round).collect());
++                }
++                reply = broker.cookie.last().unwrap().clone();
++            } else if kind == Kind::BrokerSign as i32 {
++                assert!(self.server);
++                if fresh {
++                    broker.transcripts.push(data.to_vec());
++                    let mut hash = digest(data);
++                    if broker.wrong_digest {
++                        hash[0] ^= 1;
++                    }
++                    broker.signatures.push(signature(if broker.wrong_signer { 43 } else { 41 }, &hash));
++                }
++                reply = broker.signatures.last().unwrap().clone();
++            } else if kind == Kind::AuthenticationProof as i32 {
++                assert!(self.server);
++                if fresh {
++                    broker.proofs.push(data.to_vec());
++                }
++                reply.push(broker.auth_reply);
++            } else {
++                panic!("unexpected native callback {kind}");
++            }
++        }
++        if broker.hold.is_some_and(|held| held as i32 == kind) && self.server {
++            return false;
++        }
++        unsafe { self.session.reply(reply.as_ptr(), reply.len()).unwrap() };
++        self.pending = None;
++        true
++    }
++
++    fn answer(&mut self, reply: &[u8]) -> Result<()> {
++        let result = unsafe { self.session.reply(reply.as_ptr(), reply.len()) };
++        if result.is_ok() {
++            self.pending = None;
++        }
++        result
++    }
++}
++
++async fn forged_auth(wire: &mut Transport<'_>, cfg: &Settings, id: &[u8]) -> Result<()> {
++    let mut service = vec![5];
++    put_string(&mut service, b"ssh-userauth");
++    wire.send(&service).await?;
++    service[0] = 6;
++    assert_eq!(next(wire).await?, service);
++    let mut request = vec![50];
++    for field in [cfg.user.as_slice(), b"ssh-connection", b"publickey"] {
++        put_string(&mut request, field);
++    }
++    request.push(1);
++    put_string(&mut request, b"ssh-ed25519");
++    let mut public = Vec::new();
++    put_string(&mut public, b"ssh-ed25519");
++    put_string(&mut public, &cfg.user_key);
++    put_string(&mut request, &public);
++    let mut payload = Vec::new();
++    put_string(&mut payload, id);
++    payload.extend_from_slice(&request);
++    let mut proof = Vec::new();
++    put_string(&mut proof, b"ssh-ed25519");
++    put_string(&mut proof, &signature(43, &payload));
++    put_string(&mut request, &proof);
++    wire.send(&request).await?;
++    assert_eq!(next(wire).await?.first(), Some(&51));
++    Err(Error::Auth)
++}
++
++struct Fixture {
++    client: Peer,
++    server: Peer,
++    broker: Broker,
++    observed: Rc<RefCell<Observed>>,
++}
++
++impl Fixture {
++    fn new(kex: u32, privsep: bool, flow: Flow) -> Self {
++        let observed = Rc::new(RefCell::new(Observed::default()));
++        let client_observed = observed.clone();
++        let client = peer(false, move |port| async move {
++            let cfg = settings(false, kex, privsep);
++            let mut wire = Transport::new(port, &cfg, false);
++            let id = wire.handshake().await?;
++            client_observed.borrow_mut().client_id = id.clone();
++            if flow == Flow::ForgedSignature {
++                forged_auth(&mut wire, &cfg, &id).await?;
++            } else if flow != Flow::Handshake {
++                client_auth(&mut wire, &cfg, &id).await?;
++                client_observed.borrow_mut().client_authenticated = true;
++                wire.authenticated_client();
++            }
++            if flow == Flow::Rekey {
++                cfg.rekey_requested.set(true);
++                wire.send(&[2, 0, 0, 0, 0]).await?;
++                assert_eq!(wire.receive().await?, [2, 0, 0, 0, 0]);
++            }
++            client_observed.borrow_mut().client_exchanges = cfg.info.get().exchanges;
++            Ok(0)
++        });
++        let server_observed = observed.clone();
++        let server = peer(true, move |port| async move {
++            let cfg = settings(true, kex, privsep);
++            let mut wire = Transport::new(port, &cfg, true);
++            let id = wire.handshake().await?;
++            server_observed.borrow_mut().server_id = id.clone();
++            if flow != Flow::Handshake {
++                server_auth(&mut wire, &cfg, &id).await?;
++                server_observed.borrow_mut().server_authenticated = true;
++            }
++            if flow == Flow::Rekey {
++                assert_eq!(wire.receive().await?, [2, 0, 0, 0, 0]);
++                wire.send(&[2, 0, 0, 0, 0]).await?;
++            }
++            server_observed.borrow_mut().server_exchanges = cfg.info.get().exchanges;
++            Ok(0)
++        });
++        Self { client, server, broker: Broker { auth_reply: 1, ..Broker::default() }, observed }
++    }
++
++    fn run_until_idle(&mut self) {
++        for _ in 0..100_000 {
++            let progress = self.client.step(&mut self.server, &mut self.broker)
++                | self.server.step(&mut self.client, &mut self.broker);
++            if !progress {
++                return;
++            }
++        }
++        panic!("SSH fixture exceeded its bounded callback budget");
++    }
++
++    fn assert_no_success(&self) {
++        let seen = self.observed.borrow();
++        assert!(!seen.client_authenticated && !seen.server_authenticated);
++        assert_ne!(self.client.result, Some(0));
++        assert_ne!(self.server.result, Some(0));
++    }
++
++    fn assert_success(&self) {
++        assert_eq!((self.client.result, self.server.result), (Some(0), Some(0)));
++        let seen = self.observed.borrow();
++        assert!(seen.client_authenticated && seen.server_authenticated);
++    }
++}
++
++#[test]
++fn broker_cookie_is_in_the_actual_wire_kexinit_before_signing() {
++    let mut fixture = Fixture::new(8, true, Flow::Handshake);
++    fixture.run_until_idle();
++    assert_eq!((fixture.client.result, fixture.server.result), (Some(0), Some(0)));
++    assert_eq!(fixture.broker.cookie.len(), 1);
++    assert_eq!(&fixture.server.initial_kexinit[1..17], fixture.broker.cookie[0]);
++    let fields = strings(&fixture.broker.transcripts[0][1..], 8);
++    assert_eq!(fields[3], fixture.server.initial_kexinit);
++    assert_eq!((Kind::BrokerCookie as i32, Kind::BrokerSign as i32, Kind::AuthenticationProof as i32), (52, 53, 54));
++}
++
++#[test]
++fn broker_cookie_rejects_missing_short_and_long_replies() {
++    let mut fixture = Fixture::new(8, true, Flow::Handshake);
++    fixture.broker.hold = Some(Kind::BrokerCookie);
++    fixture.run_until_idle();
++    for length in [0, 1, 15, 17, 32] {
++        assert_eq!(fixture.server.answer(&vec![0; length]), Err(Error::Invalid));
++        fixture.run_until_idle();
++        assert!(fixture.server.initial_kexinit.is_empty());
++        assert!(fixture.broker.transcripts.is_empty());
++        assert_eq!(fixture.server.pending, Some(Kind::BrokerCookie as i32));
++    }
++    fixture.server.answer(&fixture.broker.cookie[0].clone()).unwrap();
++    fixture.broker.hold = None;
++    fixture.run_until_idle();
++    assert_eq!((fixture.client.result, fixture.server.result), (Some(0), Some(0)));
++}
++
++#[test]
++fn missing_cookie_cannot_complete_key_exchange() {
++    let mut fixture = Fixture::new(8, true, Flow::Handshake);
++    fixture.broker.hold = Some(Kind::BrokerCookie);
++    fixture.run_until_idle();
++    assert!(fixture.observed.borrow().client_id.is_empty());
++    assert!(fixture.observed.borrow().server_id.is_empty());
++    assert!(fixture.broker.transcripts.is_empty());
++    fixture.server.session.stop(Error::Timeout as i32).unwrap();
++    fixture.run_until_idle();
++    assert_eq!(fixture.server.result, Some(Error::Timeout as i32));
++}
++
++#[test]
++fn broker_transcript_matches_wire_fields_and_peer_hash_for_every_kex() {
++    for kex in [1, 2, 4, 8] {
++        let mut fixture = Fixture::new(kex, true, Flow::Handshake);
++        fixture.run_until_idle();
++        assert_eq!((fixture.client.result, fixture.server.result), (Some(0), Some(0)));
++        let transcript = &fixture.broker.transcripts[0];
++        assert_eq!(transcript[0], if matches!(kex, 2 | 4) { 2 } else { 1 });
++        let fields = strings(&transcript[1..], 8);
++        assert_eq!(fields[0], fixture.client.version);
++        assert_eq!(fields[1], fixture.server.version);
++        assert_eq!(fields[2], fixture.client.initial_kexinit);
++        assert_eq!(fields[3], fixture.server.initial_kexinit);
++        let host = strings(&fields[4], 2);
++        assert_eq!(host[0], b"ssh-ed25519");
++        assert_eq!(host[1], private(41).raw_public_key().unwrap());
++        assert!(!fields[5].is_empty() && !fields[6].is_empty());
++        assert!((1..=65).contains(&fields[7].len()));
++        let secret_start = 1 + fields[..7].iter().map(|field| 4 + field.len()).sum::<usize>();
++        assert_eq!(u32::from_be_bytes(transcript[secret_start..secret_start + 4].try_into().unwrap()) as usize,
++                   fields[7].len());
++        assert_eq!(&transcript[secret_start + 4..], fields[7]);
++        let expected = digest(transcript);
++        assert_eq!(fixture.observed.borrow().client_id, expected);
++        assert_eq!(fixture.observed.borrow().server_id, expected);
++    }
++}
++
++#[test]
++fn broker_signature_for_wrong_digest_or_key_fails_before_authentication() {
++    for wrong_signer in [false, true] {
++        let mut fixture = Fixture::new(8, true, Flow::Authenticate);
++        fixture.broker.wrong_signer = wrong_signer;
++        fixture.broker.wrong_digest = !wrong_signer;
++        fixture.run_until_idle();
++        assert_eq!(fixture.server.result, Some(Error::Crypto as i32));
++        assert!(fixture.broker.proofs.is_empty());
++        fixture.assert_no_success();
++    }
++}
++
++#[test]
++fn broker_signature_rejects_missing_short_and_long_replies() {
++    let mut fixture = Fixture::new(8, true, Flow::Authenticate);
++    fixture.broker.hold = Some(Kind::BrokerSign);
++    fixture.run_until_idle();
++    for length in [0, 1, 63, 65] {
++        assert_eq!(fixture.server.answer(&vec![0; length]), Err(Error::Invalid));
++        fixture.run_until_idle();
++        assert_eq!(fixture.server.pending, Some(Kind::BrokerSign as i32));
++        assert!(fixture.broker.proofs.is_empty());
++        fixture.assert_no_success();
++    }
++    fixture.server.answer(&fixture.broker.signatures[0].clone()).unwrap();
++    fixture.broker.hold = None;
++    fixture.run_until_idle();
++    fixture.assert_success();
++}
++
++#[test]
++fn broker_authentication_must_explicitly_allow_before_success() {
++    let mut fixture = Fixture::new(8, true, Flow::Authenticate);
++    fixture.broker.hold = Some(Kind::AuthenticationProof);
++    fixture.run_until_idle();
++    fixture.assert_no_success();
++    assert_eq!(fixture.broker.proofs.len(), 1);
++    let proof = strings(&fixture.broker.proofs[0], 3);
++    assert_eq!(proof[0], fixture.observed.borrow().client_id);
++    let mut signed = Vec::new();
++    put_string(&mut signed, &proof[0]);
++    signed.extend_from_slice(&proof[1]);
++    assert_eq!(fixture.client.signed_user_requests, [signed.clone()]);
++    let signature = strings(&proof[2], 2);
++    assert_eq!(signature[0], b"ssh-ed25519");
++    assert!(Verifier::new_without_digest(&private(42)).unwrap().verify_oneshot(&signature[1], &signed).unwrap());
++    fixture.server.answer(&[1]).unwrap();
++    fixture.broker.hold = None;
++    fixture.run_until_idle();
++    fixture.assert_success();
++}
++
++#[test]
++fn every_non_one_broker_decision_denies_userauth_success() {
++    for decision in [0, 2, 127, 255] {
++        let mut fixture = Fixture::new(8, true, Flow::Authenticate);
++        fixture.broker.auth_reply = decision;
++        fixture.run_until_idle();
++        assert_eq!((fixture.client.result, fixture.server.result),
++                   (Some(Error::Auth as i32), Some(Error::Auth as i32)));
++        assert_eq!(fixture.broker.proofs.len(), 1);
++        fixture.assert_no_success();
++    }
++}
++
++#[test]
++fn malformed_broker_auth_reply_never_releases_the_waiting_client() {
++    let mut fixture = Fixture::new(8, true, Flow::Authenticate);
++    fixture.broker.hold = Some(Kind::AuthenticationProof);
++    fixture.run_until_idle();
++    for reply in [vec![], vec![1, 1], vec![1; 64]] {
++        assert_eq!(fixture.server.answer(&reply), Err(Error::Invalid));
++        fixture.run_until_idle();
++        assert_eq!(fixture.server.pending, Some(Kind::AuthenticationProof as i32));
++        fixture.assert_no_success();
++    }
++    fixture.server.answer(&[0]).unwrap();
++    fixture.broker.hold = None;
++    fixture.run_until_idle();
++    fixture.assert_no_success();
++    assert_eq!(fixture.client.result, Some(Error::Auth as i32));
++}
++
++#[test]
++fn missing_broker_auth_reply_remains_blocked_until_cancelled() {
++    let mut fixture = Fixture::new(8, true, Flow::Authenticate);
++    fixture.broker.hold = Some(Kind::AuthenticationProof);
++    fixture.run_until_idle();
++    fixture.assert_no_success();
++    assert_eq!(fixture.broker.proofs.len(), 1);
++    fixture.server.session.stop(Error::Timeout as i32).unwrap();
++    fixture.run_until_idle();
++    assert_eq!(fixture.server.result, Some(Error::Timeout as i32));
++    fixture.assert_no_success();
++}
++
++#[test]
++fn invalid_wire_signature_never_reaches_broker_authentication() {
++    let mut fixture = Fixture::new(8, true, Flow::ForgedSignature);
++    fixture.run_until_idle();
++    assert_eq!((fixture.client.result, fixture.server.result),
++               (Some(Error::Auth as i32), Some(Error::Auth as i32)));
++    assert!(fixture.broker.proofs.is_empty());
++    fixture.assert_no_success();
++}
++
++#[test]
++fn rekey_issues_a_new_cookie_and_keeps_initial_authenticated_session_id() {
++    let mut fixture = Fixture::new(8, true, Flow::Rekey);
++    fixture.run_until_idle();
++    fixture.assert_success();
++    assert_eq!(fixture.broker.cookie.len(), 2);
++    assert_ne!(fixture.broker.cookie[0], fixture.broker.cookie[1]);
++    assert_eq!(fixture.broker.transcripts.len(), 2);
++    for (index, transcript) in fixture.broker.transcripts.iter().enumerate() {
++        let fields = strings(&transcript[1..], 8);
++        assert_eq!(&fields[3][1..17], fixture.broker.cookie[index]);
++    }
++    let observed = fixture.observed.borrow();
++    assert_eq!((observed.client_exchanges, observed.server_exchanges), (2, 2));
++    assert_eq!(observed.client_id, digest(&fixture.broker.transcripts[0]));
++    assert_ne!(observed.client_id, digest(&fixture.broker.transcripts[1]));
++    assert_eq!(strings(&fixture.broker.proofs[0], 3)[0], observed.client_id);
++}
++
++#[test]
++fn legacy_flag_zero_keeps_its_opt_out_protocol_path() {
++    let mut fixture = Fixture::new(8, false, Flow::Authenticate);
++    fixture.run_until_idle();
++    fixture.assert_success();
++    assert!(fixture.broker.cookie.is_empty());
++    assert!(fixture.broker.transcripts.is_empty());
++    assert!(fixture.broker.proofs.is_empty());
++}
+--- a/core/src/profile.rs
++++ b/core/src/profile.rs
+@@ -72,7 +72,7 @@
+     /// Bytes of the first ABI 1 layout. Later fields start at or after this offset.
+     pub const V1_SIZE: usize = std::mem::size_of::<usize>() + 4 * 4 + 8;
+     pub fn normalized(mut self) -> Result<Self> {
+-        if self.flags & !3 != 0
++        if self.flags & !7 != 0
+             || self.kex_mask & !15 != 0
+             || self.cipher_mask & !3 != 0
+             || self.auth_attempts > 128
+--- a/core/src/session.rs
++++ b/core/src/session.rs
+@@ -149,6 +149,9 @@
+     ForwardConnect,
+     ForwardBound,
+     ForwardBindEndpoint,
++    BrokerCookie,
++    BrokerSign,
++    AuthenticationProof,
+ }
+
+ pub(crate) struct Account {
+@@ -612,7 +615,9 @@
+             Kind::AgentPermit | Kind::AgentConsent => len == 1,
+             Kind::ForwardWait => (1..=req.limit).contains(&len),
+             Kind::Read => (1..=req.limit).contains(&len),
+-            Kind::Sign => len == 64,
++            Kind::Sign | Kind::BrokerSign => len == 64,
++            Kind::BrokerCookie => len == 16,
++            Kind::AuthenticationProof => len == 1,
+             Kind::SecurityKeySign => len == SIGNATURE_LEN,
+             Kind::HostCertificate | Kind::UserCertificate | Kind::SecurityKeyCounter => len == 1,
+             Kind::Exec => (12..=65_548).contains(&len),
+--- a/core/src/transport.rs
++++ b/core/src/transport.rs
+@@ -11,7 +11,7 @@
+ use std::collections::VecDeque;
+ use std::time::{Duration, Instant};
+ const MAX_KEY_AGE: Duration = Duration::from_secs(3600);
+-const IDENT_TEXT: &[u8] = concat!("SSH-2.0-HotStone_", env!("CARGO_PKG_VERSION")).as_bytes();
++const IDENT_TEXT: &[u8] = b"SSH-2.0-HotStone";
+ const IDENT: &[u8] = &ident();
+ // RFC 4253 section 4.2 reserves the minus sign inside softwareversion.
+ const fn ident() -> [u8; IDENT_TEXT.len()] {
+@@ -515,7 +515,12 @@
+             // Strict KEX is fixed by the initial exchange. Only AES-GCM is safe here.
+             policy.cipher_mask &= crate::profile::Aead::Aes as u32;
+         }
+-        let local = offer_for_host(policy, self.server, initial, host_algorithm)?;
++        let mut local = offer_for_host(policy, self.server, initial, host_algorithm)?;
++        if self.server && policy.flags & 4 != 0 {
++            let cookie = self.port.ask(Kind::BrokerCookie, Vec::new(), 16).await;
++            if cookie.len() != 16 { return Err(Error::Crypto); }
++            local[1..17].copy_from_slice(&cookie);
++        }
+         self.write_packet(&local).await?;
+         let mut skipped = 0;
+         let peer = if let Some(p) = received {
+@@ -576,7 +581,18 @@
+         };
+         let h = exchange_hash(suite.kex, [vc, vs, ic, is, &host, &qc, &qs], &k);
+         if self.server {
+-            let sig = self.port.ask(Kind::Sign, h.clone(), 64).await;
++            let sig = if self.cfg.policy.flags & 4 != 0 {
++                // The independent broker recomputes H, validates its own fresh
++                // cookie and host identity, and retains the first H as session id.
++                let mut transcript = vec![if suite.kex.sha512() { 2 } else { 1 }];
++                for field in [vc, vs, ic, is, &host, &qc, &qs] {
++                    string(&mut transcript, field);
++                }
++                transcript.extend_from_slice(&k);
++                self.port.ask(Kind::BrokerSign, transcript, 64).await
++            } else {
++                self.port.ask(Kind::Sign, h.clone(), 64).await
++            };
+             verify(&self.cfg.host_key, &h, &sig)?;
+             let mut msg = vec![31];
+             string(&mut msg, &host);
+--- a/core/src/transport_tests.rs
++++ b/core/src/transport_tests.rs
+@@ -183,7 +183,7 @@
+     let software = IDENT.strip_prefix(b"SSH-2.0-".as_slice()).unwrap();
+     assert!(!software.is_empty() && IDENT.len() + 2 <= 255);
+     assert!(software.iter().all(|c| c.is_ascii_graphic() && *c != b'-'));
+-    assert!(software.starts_with(b"HotStone_"));
++    assert_eq!(software, b"HotStone");
+ }
+
+ #[test]
+--- a/include/libsshHS.h
++++ b/include/libsshHS.h
+@@ -419,6 +419,21 @@
+ LIBSSHHS_SERVER_API int32_t libsshHS_server_reply(libsshHS_server *context, const uint8_t *data, size_t length) LIBSSHHS_NOEXCEPT;
+ LIBSSHHS_SERVER_API int32_t libsshHS_server_stop(libsshHS_server *context, int32_t reason) LIBSSHHS_NOEXCEPT;
+
++/* HotStone local preview extension (not an upstream ABI guarantee):
++ * Policy.flags |= 4 opts a server into a mandatory independent broker.
++ * Events 52 COOKIE => exactly 16 unpredictable bytes;
++ * 53 SIGN => byte hash algorithm (1 SHA256, 2 SHA512) followed by the eight
++ * SSH strings making up the RFC exchange transcript, including encoded K;
++ * reply 64-byte Ed25519 signature. Check own cookie in server KEXINIT,
++ * recompute H, retain initial H, reject unsolicited/replayed signing.
++ * 54 AUTH_PROOF => string session_id, string unsigned USERAUTH_REQUEST,
++ * string encoded Ed25519 signature. Independent broker must validate every
++ * field against its fixed account/key and initial H, verify the signature,
++ * apply account policy, then reply byte 1 (otherwise 0).
++ * The parser process never receives the private host key or login rights.
++ */
++LIBSSHHS_SERVER_API uint32_t libsshHS_server_privsep_version(void) LIBSSHHS_NOEXCEPT;
++
+ #ifdef __cplusplus
+ }
+ #endif
+--- a/server/src/lib.rs
++++ b/server/src/lib.rs
+@@ -125,3 +125,7 @@
+ }
+ sshhs_core::endpoint_api!(libsshHS_server_set_forward_endpoint);
+
++
++/// HotStone installer privilege-separation extension, opt-in Policy.flags bit 4.
++#[no_mangle]
++pub extern "C" fn libsshHS_server_privsep_version() -> u32 { 1 }

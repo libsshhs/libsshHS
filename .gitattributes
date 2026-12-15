@@ -1,3 +1,11 @@
 bindings/python/*.py text eol=lf
 client/login/* text eol=lf
 server/login/* text eol=lf
+
+server/setup/** text eol=lf
+docs/login/*.md text eol=lf
+# Preserve the original final blank lines of these four byte-pinned package inputs.
+server/setup/src/hotstone-login/installer.py whitespace=-blank-at-eof
+server/setup/src/hotstone-login/login_banner.txt whitespace=-blank-at-eof
+server/setup/src/hotstone-login/setup_wizard.py whitespace=-blank-at-eof
+server/setup/packaging/systemd/system/hotstone-login.socket whitespace=-blank-at-eof

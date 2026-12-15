@@ -1,0 +1,91 @@
+#!/bin/sh
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+case "${1:-}" in
+    purge)
+        if [ -n "${DPKG_ROOT:-}" ] && ! [ "$DPKG_ROOT" -ef / ]; then
+            exit 0
+        fi
+        # Root-owned server identities, user files and recovery backups survive purge.
+        # Only recognizably generated drop-ins and completed handover bookkeeping
+        # are removed; unknown/symlinked files are retained for manual inspection.
+        if [ -x /usr/bin/python3 ]; then
+            /usr/bin/python3 -I -B - <<'PY'
+import fcntl
+import json
+import os
+from pathlib import Path
+import stat
+
+state = Path('/var/lib/hotstone-login')
+unit_root = Path('/etc/systemd/system')
+owner = 0
+lock = Path('/run/hotstone-login-setup.lock')
+fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+info = os.fstat(fd)
+if not stat.S_ISREG(info.st_mode) or info.st_uid != owner or info.st_nlink != 1 or info.st_mode & 0o022:
+    raise SystemExit('HotStone: untrusted setup lock; purge refused.')
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    raise SystemExit('HotStone: setup is active; purge refused until it finishes.')
+for name in ('openssh-pending.json', 'installation-pending.json', 'account-pending.json'):
+    path = state / name
+    if path.exists() or path.is_symlink():
+        raise SystemExit('HotStone: recovery remains pending; purge refused without deleting its records.')
+
+def safe_file(path):
+    try:
+        for parent in path.parents:
+            info = parent.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != owner or info.st_mode & 0o022:
+                return False
+        info = path.lstat()
+        return (stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_nlink == 1
+                and not info.st_mode & 0o022)
+    except OSError:
+        return False
+
+for relative in ('hotstone-login.socket.d/listen.conf', 'hotstone-login.service.d/account.conf',
+                 'hotstone-login.service.d/broker.conf',
+                 'hotstone-login@.service.d/account.conf'):
+    path = unit_root / relative
+    if safe_file(path) and path.read_bytes()[:256].splitlines()[:1] == [b'# Managed by HotStone setup']:
+        path.unlink()
+        try:
+            path.parent.rmdir()
+        except OSError:
+            pass
+for name in ('openssh-request.json', 'openssh-result.json'):
+    path = state / name
+    if safe_file(path):
+        try:
+            value = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(value, dict):
+            if name == 'openssh-request.json' and isinstance(value.get('boot'), str) and type(value.get('usec')) is int:
+                path.unlink()
+            elif name == 'openssh-result.json' and value.get('outcome') in ('confirmed', 'restored'):
+                path.unlink()
+marker = state / 'package-changing'
+if safe_file(marker) and marker.read_bytes() == b'hotstone-login package configuration is incomplete\n':
+    marker.unlink()
+PY
+        else
+            echo 'HotStone: python3 is unavailable; generated configuration retained for manual cleanup.' >&2
+        fi
+        ;;
+esac
+case "${1:-}" in
+    remove|purge|disappear)
+        if [ -d /run/systemd/system ]; then
+            if [ -z "${DPKG_ROOT:-}" ] || [ "${DPKG_ROOT:-}" -ef / ]; then
+                systemctl daemon-reload
+            fi
+        fi
+        ;;
+esac
+exit 0

@@ -1,0 +1,477 @@
+# HotStone / Windows setup session. All actions run on the local PC.
+# No user credentials are sent to the installer. Only public data is copied.
+Set-StrictMode -Version 3
+$ErrorActionPreference = 'Stop'
+$script:KeyDirectory = Join-Path $HOME '.ssh'
+$script:Keygen = Join-Path ([Environment]::SystemDirectory) 'OpenSSH\ssh-keygen.exe'
+$script:Ssh = Join-Path ([Environment]::SystemDirectory) 'OpenSSH\ssh.exe'
+$script:Identity = $null
+$script:Endpoint = $null
+if (-not ([IO.File]::Exists($Keygen) -and [IO.File]::Exists($Ssh))) {
+    throw 'Windows OpenSSH Client is missing. Enable it on this PC and repeat Step 4.'
+}
+Write-Host '[OK] Windows OpenSSH tools available.'
+
+# These labels belong to the guide. Never add them to a key, a command or stdin.
+function Write-SetupLine([string]$Window, [string]$Instruction) {
+    Write-Host ''
+    if ($env:NO_COLOR) {
+        Write-Host "[$Window]  $Instruction"
+    } else {
+        Write-Host "[$Window]  " -NoNewline -ForegroundColor Cyan
+        Write-Host $Instruction -ForegroundColor Yellow
+    }
+    Write-Host ''
+}
+
+function Read-SetupAnswer([string]$Label, [switch]$Secret) {
+    Write-Host ''
+    $prompt = "[B | PowerShell]  $Label"
+    if ($Secret) {
+        $answer = Read-Host $prompt -AsSecureString
+    } else {
+        $answer = Read-Host $prompt
+    }
+    Write-Host ''
+    return $answer
+}
+
+function Initialize-KeyConsole {
+    if (-not ('HotStoneSetup.KeyConsole' -as [type])) {
+        Add-Type -TypeDefinition @'
+// @HOTSTONE_KEY_CONSOLE@
+'@ -ErrorAction Stop
+    }
+}
+
+function New-PrivateFolder([string]$Parent) {
+    $path = Join-Path $Parent ('.hotstone-' + [Guid]::NewGuid().ToString('N'))
+    if (Test-Path -LiteralPath $path) { throw 'Unexpected temporary path. Please retry.' }
+    $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    $acl.SetOwner($owner)
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+        $owner, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+    if ([Environment]::Version.Major -ge 5) {
+        [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($path), $acl)
+    } else {
+        [void][IO.Directory]::CreateDirectory($path, $acl)
+    }
+    return $path
+}
+
+function Test-Entry([string]$Path) {
+    # See hidden files, directories and dangling links too.
+    return $null -ne (Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue)
+}
+
+function Assert-PlainFile([string]$Path) {
+    $file = Get-Item -LiteralPath $Path -Force
+    if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $file.Length -gt 65536 -or $file.Length -lt 1) {
+        throw 'Choose a regular local key file. Linked files are not supported.'
+    }
+}
+
+function Read-PublicLine([string]$Line) {
+    if ($Line -cnotmatch '\Assh-ed25519 (AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43})(?: [^\x00-\x1f\x7f]*)?\z') {
+        throw 'Expected a single Ed25519 public key. Check the key files on this PC.'
+    }
+    $blob = $Matches[1]
+    $bytes = [Convert]::FromBase64String($blob)
+    if ($bytes.Length -ne 51 -or $bytes[18] -ne 32) { throw 'Invalid Ed25519 key size.' }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $pin = [Convert]::ToBase64String($sha.ComputeHash($bytes)).TrimEnd('=') }
+    finally { $sha.Dispose() }
+    return @{ Public = "ssh-ed25519 $blob"; Fingerprint = "SHA256:$pin" }
+}
+
+function Assert-PublicFile([string]$Path, [string]$Expected) {
+    Assert-PlainFile $Path
+    $line = [IO.File]::ReadAllText($Path) -creplace '\r?\n\z',''
+    if ((Read-PublicLine $line).Public -cne $Expected) {
+        throw 'The .pub file does not match the private key. Check the files on this PC.'
+    }
+}
+
+function Get-KeyDigest([string]$Path) {
+    Assert-PlainFile $Path
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash
+}
+
+function Assert-Identity {
+    if (-not $script:Identity) { throw 'In Window B, first run New-HotStoneKey or Use-HotStoneKey.' }
+    $key = $script:Identity
+    try {
+        if ((Get-KeyDigest $key.Path) -cne $key.Digest) {
+            throw 'Your login key changed. Stop and verify it again with Use-HotStoneKey.'
+        }
+        if ($key.HasPublic -or (Test-Entry ($key.Path + '.pub'))) {
+            Assert-PublicFile ($key.Path + '.pub') $key.Public
+        }
+    } catch {
+        $script:Identity = $null
+        $script:Endpoint = $null
+        throw
+    }
+}
+
+function Get-HotStoneKeyFingerprint {
+    Assert-Identity
+    return $script:Identity.Fingerprint
+}
+
+function Copy-HotStonePublicKey {
+    Assert-Identity
+    $line = $script:Identity.Public
+    Write-Host '3. Public key for Window A (server setup)'
+    Write-Host $line
+    try {
+        Set-Clipboard -Value $line -ErrorAction Stop
+        if ((Get-Clipboard -Raw -ErrorAction Stop) -cne $line) { throw 'Clipboard changed.' }
+        Write-Host 'Public key copied to clipboard.'
+    } catch {
+        Write-Host 'Clipboard unavailable. Select the entire ssh-ed25519 line in B and use Copy.'
+    }
+    Write-Host '4. Return to Window A. Check which setup screen is open.'
+    Write-SetupLine 'A | Setup' 'At the public key field, use Paste once and press Enter.'
+    Write-Host '   If you kept the old key, skip pasting. Compare the login fingerprints.'
+}
+
+function Select-Identity([string]$Path, $Key, [string]$Digest) {
+    $Key.Path = $Path
+    $Key.Digest = $Digest
+    $Key.HasPublic = Test-Entry "$Path.pub"
+    $script:Identity = $Key
+    Assert-Identity
+    Write-Host '2. Key pair verified. The private key stays on this PC.'
+    Write-Host "   Private key    $Path"
+    if ($Key.HasPublic) { Write-Host "   Public key     $Path.pub" }
+    Write-Host '   Login key fingerprint'
+    Write-Host $Key.Fingerprint
+    Copy-HotStonePublicKey
+}
+
+function Assert-EmptyDenied([string]$Directory) {
+    # Explicit, empty argument also works in Windows PowerShell 5.1.
+    # A missing tool, timeout or unrelated failure is never proof of protection.
+    $process = [Diagnostics.Process]::new()
+    try {
+        $info = $process.StartInfo
+        $info.FileName = $script:Keygen
+        $info.Arguments = '-y -P "" -f key'
+        $info.WorkingDirectory = $Directory
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $info.EnvironmentVariables.Remove('SSH_ASKPASS')
+        $info.EnvironmentVariables['SSH_ASKPASS_REQUIRE'] = 'never'
+        if (-not $process.Start()) { throw 'Could not verify key protection.' }
+        if (-not $process.WaitForExit(15000)) {
+            $process.Kill()
+            [void]$process.WaitForExit(2000)
+            throw 'The key protection check timed out.'
+        }
+        if ($process.ExitCode -eq 0 -or $process.StandardOutput.ReadToEnd() -or
+            $process.StandardError.ReadToEnd() -notmatch 'incorrect passphrase') {
+            throw 'Could not prove that the private key rejects an empty passphrase.'
+        }
+    } finally { $process.Dispose() }
+}
+
+function New-HotStoneKey {
+    $script:Identity = $null
+    $script:Endpoint = $null
+    $folder = $script:KeyDirectory
+    [void][IO.Directory]::CreateDirectory($folder)
+    if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Choose a local .ssh folder without a link or junction.'
+    }
+    $name = 'hotstone-server'
+    while ($true) {
+        $target = Join-Path $folder $name
+        if (-not ((Test-Entry $target) -or (Test-Entry "$target.pub"))) { break }
+        Write-Host "This name is in use. No files were changed.    $target"
+        $name = Read-SetupAnswer 'Type USE or a new file name. Enter alone cancels'
+        if (-not $name) { return }
+        if ($name -ceq 'USE') { Use-HotStoneKey -Path $target; return }
+        if ($name -cnotmatch '\A[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}\z' -or
+            $name -match '\.\z|\.pub\z|^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)') {
+            throw 'Use a file name starting with a letter or digit. Leave out the folder and .pub.'
+        }
+    }
+    Initialize-KeyConsole
+    Write-Host '1. Protect your new login key on this PC. Use 12 to 128 characters.'
+    $stage = $null
+    $first = $null
+    $second = $null
+    try {
+        do {
+            if ($first) { $first.Dispose() }
+            if ($second) { $second.Dispose() }
+            $first = Read-SetupAnswer 'Enter passphrase' -Secret
+            $second = Read-SetupAnswer 'Repeat passphrase' -Secret
+            $ok = [HotStoneSetup.KeyConsole]::Match($first, $second)
+            if (-not $ok) { Write-Host 'Passphrases must match and contain 12 to 128 printable characters. Try again.' }
+        } until ($ok)
+        $stage = New-PrivateFolder $folder
+        $key = Join-Path $stage 'key'
+        [void][HotStoneSetup.KeyConsole]::Run($stage, $first, $true)
+        $data = Read-PublicLine ([HotStoneSetup.KeyConsole]::Run($stage, $first, $false))
+        Assert-EmptyDenied $stage
+        Assert-PublicFile "$key.pub" $data.Public
+        $digest = Get-KeyDigest $key
+        if ((Test-Entry $target) -or (Test-Entry "$target.pub")) { throw 'Key name already in use.' }
+        [IO.File]::Move($key, $target)
+        try { [IO.File]::Move("$key.pub", "$target.pub") }
+        catch {
+            if ((Get-KeyDigest $target) -ceq $digest) { [IO.File]::Delete($target) }
+            throw
+        }
+    } finally {
+        if ($first) { $first.Dispose() }
+        if ($second) { $second.Dispose() }
+        if ($stage) {
+            [IO.File]::Delete($key)
+            [IO.File]::Delete("$key.pub")
+            [IO.Directory]::Delete($stage)
+        }
+    }
+    Select-Identity $target $data $digest
+}
+
+function Use-HotStoneKey {
+    param([string]$Path)
+    $script:Identity = $null
+    $script:Endpoint = $null
+    Write-Host '1. Choose the private Ed25519 key on this PC. Enter its passphrase here if asked.'
+    if (-not $Path) {
+        Write-Host '   Press Enter for .ssh\hotstone-server or supply the full PC path.'
+        $Path = (Read-SetupAnswer 'Private key path without .pub').Trim().Trim('"')
+        if (-not $Path) { $Path = Join-Path $script:KeyDirectory 'hotstone-server' }
+    }
+    if ($Path -notmatch '\A[A-Za-z]:\\[^":%\r\n\x00]+\z' -or $Path -match '\.pub\z|\$\{') {
+        throw 'Enter the full local private key path without .pub at the path prompt.'
+    }
+    $Path = [IO.Path]::GetFullPath($Path)
+    $digest = Get-KeyDigest $Path
+    $previous = $env:SSH_ASKPASS_REQUIRE
+    try {
+        $env:SSH_ASKPASS_REQUIRE = 'never'
+        $output = @(& $script:Keygen -y -f $Path)
+    } finally { $env:SSH_ASKPASS_REQUIRE = $previous }
+    if ($LASTEXITCODE -ne 0 -or $output.Count -ne 1) { throw 'Could not unlock this key. Run Use-HotStoneKey again.' }
+    $data = Read-PublicLine $output[0]
+    Select-Identity $Path $data $digest
+}
+
+function Assert-Server([string]$Server) {
+    $ip = $null
+    if ([Net.IPAddress]::TryParse($Server, [ref]$ip)) {
+        if ($ip.IsIPv4MappedToIPv6) { $ip = $ip.MapToIPv4() }
+        $bytes = $ip.GetAddressBytes()
+        if ($Server -cnotmatch '\A[0-9a-fA-F.:]+\z' -or
+            [Net.IPAddress]::IsLoopback($ip) -or $ip.Equals([Net.IPAddress]::Any) -or
+            $ip.Equals([Net.IPAddress]::IPv6Any) -or $ip.IsIPv6LinkLocal -or $ip.IsIPv6Multicast -or
+            ($bytes.Length -eq 4 -and ($bytes[0] -ge 224 -or ($bytes[0] -eq 169 -and $bytes[1] -eq 254)))) {
+            throw 'Use the server address shown in Window A.'
+        }
+    } elseif ($Server.Length -gt 253 -or $Server -match '(^|\.)localhost\.?$|^[0-9.]+$' -or
+              $Server -cnotmatch '\A(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.?\z') {
+        throw 'Use the server address shown in Window A.'
+    }
+}
+
+function Read-Verification([string]$Text) {
+    if (-not $PSBoundParameters.ContainsKey('Text')) {
+        # Compatibility for callers using the explicit Preview 8 parameters.
+        Write-Host '1. In Window A select the LOGIN and HOST lines together.'
+        Write-Host '   Use Copy unless your terminal copies on selection. No Ctrl+C in A.'
+        $answer = Read-SetupAnswer 'Press Enter to read both lines'
+        if ($answer) { throw 'Press Enter without pasting. Repeat the connection command.' }
+        $text = Get-Clipboard -Raw -ErrorAction Stop
+    }
+    if ($text -isnot [string] -or $text -cnotmatch '\ALOGIN (SHA256:[A-Za-z0-9+/]{43})\r?\nHOST ([A-Za-z0-9+/]{68})(?:\r?\n)?\z') {
+        throw 'Expected exactly two lines with the keys. Copy the full block shown in Step 7 again.'
+    }
+    $login = $Matches[1]
+    $serverKey = Read-PublicLine ('ssh-ed25519 ' + $Matches[2])
+    if ($login -cne $script:Identity.Fingerprint) {
+        throw 'Wrong login key. Run Use-HotStoneKey for the key approved in Step 4.'
+    }
+    Write-Host '[OK] Login key matches the key approved in Step 4.'
+    return @{ Login = $login; Public = $serverKey.Public; Fingerprint = $serverKey.Fingerprint }
+}
+
+function Invoke-PinnedSsh($Target, [string]$Action, [ref]$Status) {
+    Assert-Identity
+    if ($Target.Login -cne $script:Identity.Fingerprint -or
+        (Read-PublicLine $Target.Public).Fingerprint -cne $Target.Fingerprint) {
+        throw 'The verified keys changed. Return to Step 7 in Window A.'
+    }
+    $options = @(
+        '-F', 'none', '-S', 'none', '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
+        '-o', 'StrictHostKeyChecking=yes', '-o', 'HostKeyAlias=hotstone-setup-pin',
+        '-o', 'HostKeyAlgorithms=ssh-ed25519', '-o', 'GlobalKnownHostsFile=none',
+        '-o', 'IgnoreUnknown=KnownHostsCommand', '-o', 'KnownHostsCommand=none',
+        '-o', 'VerifyHostKeyDNS=no', '-o', 'UpdateHostKeys=no',
+        '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none',
+        '-o', 'PreferredAuthentications=publickey', '-o', 'PasswordAuthentication=no',
+        '-o', 'KbdInteractiveAuthentication=no', '-o', 'UserKnownHostsFile=known_hosts',
+        '-i', $script:Identity.Path, '-p', [string]$Target.Port, ($Target.User + '@' + $Target.Server)
+    )
+    if ($Action) {
+        if ($Action -cnotin 'switch-openssh', 'confirm') { throw 'Unknown handover action.' }
+        $options = @('-tt') + $options + @("sudo hotstone-login-setup --$Action")
+    }
+    $dir = New-PrivateFolder ([IO.Path]::GetTempPath())
+    $file = Join-Path $dir 'known_hosts'
+    try {
+        $entry = 'hotstone-setup-pin ' + $Target.Public + [char]10
+        [IO.File]::WriteAllText($file, $entry, [Text.UTF8Encoding]::new($false))
+        Push-Location -LiteralPath $dir
+        try {
+            Write-Host '[OK] Strict host key checking enabled.'
+            if ($Action) {
+                Write-Host "3. Wait in Window B. The server will run --$Action automatically."
+                Write-Host '   At the sudo prompt, type your Linux password and press Enter.'
+            } else {
+                Write-Host '3. Stay in B. Wait for the server banner and the Linux prompt ending in $.'
+                Write-Host "   Run each line separately. Press Enter after each. Expect $($Target.User)."
+                Write-SetupLine 'B | Linux' 'id -un'
+                Write-Host '   Run this next only if Window A asks you to check administrator access.'
+                Write-SetupLine 'B | Linux' 'sudo -l'
+                Write-Host '4. After the checks, leave the server shell in B.'
+                Write-SetupLine 'B | Linux' 'exit'
+                Write-Host '   WAIT for PS C:\...> in B before using any Connect-HotStone command.'
+            }
+            $previous = $env:SSH_ASKPASS_REQUIRE
+            try {
+                $env:SSH_ASKPASS_REQUIRE = 'never'
+                # Handle the ssh.exe status here even when PowerShell 7 promotes
+                # native exit codes to errors. Keep the PTY and stdout interactive.
+                $PSNativeCommandUseErrorActionPreference = $false
+                & $script:Ssh @options
+                $Status.Value = $LASTEXITCODE
+            } finally { $env:SSH_ASKPASS_REQUIRE = $previous }
+        } finally { Pop-Location }
+    } finally {
+        [IO.File]::Delete($file)
+        [IO.Directory]::Delete($dir)
+    }
+}
+
+function Show-LoginRetry([int]$Status) {
+    Write-Host ''
+    Write-Host "[RETRY] The Linux shell ended with status $Status. The login test is incomplete."
+    if ($Status -eq 127) {
+        Write-Host 'A command was not found. Typing exit can repeat the last Linux error.'
+        Write-Host 'Connect-HotStone runs on your PC only, at the PS prompt in Window B.'
+    } else {
+        Write-Host 'Check the last Linux command above. Verify the account and sudo access.'
+    }
+    Write-Host '1. Keep A open. At the PS prompt in B type this and press Enter.'
+    Write-SetupLine 'B | PowerShell' 'Connect-HotStone -Retry'
+    Write-Host '2. Check the login again. At the Linux prompt run id -un and, if asked, sudo -l.'
+    Write-Host '3. After successful checks type exit. Wait for [OK] before Step 8.'
+}
+
+function Connect-HotStone {
+    [CmdletBinding(DefaultParameterSetName='New')]
+    param(
+        [Parameter(ParameterSetName='Setup', Mandatory)][ValidateLength(1,512)][string]$Setup,
+        [Parameter(ParameterSetName='New')][string]$Server,
+        [Parameter(ParameterSetName='New', Mandatory)][ValidateRange(1,65535)][int]$Port,
+        [Parameter(ParameterSetName='New', Mandatory)][ValidatePattern('\A[a-zA-Z_][a-zA-Z_0-9.-]*\$?\z')][string]$User,
+        [Parameter(ParameterSetName='Retry', Mandatory)][switch]$Retry,
+        [Parameter(ParameterSetName='Switch', Mandatory)][switch]$Switch,
+        [Parameter(ParameterSetName='Confirm', Mandatory)][switch]$Confirm
+    )
+    Assert-Identity
+    $action = ''
+    if ($Switch) { $action = 'switch-openssh' }
+    if ($Confirm) { $action = 'confirm' }
+    if ($Retry -or $action) {
+        if (-not $script:Endpoint) { throw 'No verified settings. Repeat the full connection command from Step 7.' }
+        $target = $script:Endpoint
+        if ($action -and -not $target.Tested) {
+            Write-SetupLine 'B | PowerShell' 'Connect-HotStone -Retry'
+            throw 'Complete a verified login in Step 7 first. No switch command was sent.'
+        }
+    } else {
+        $script:Endpoint = $null
+        if ($PSCmdlet.ParameterSetName -eq 'Setup') {
+            # Treat the literal here-string as data only. No evaluation or clipboard read.
+            $setupPattern = '\A(?<host>(?:SERVER [A-Za-z0-9.:-]{1,64}\r?\n){1,4})' +
+                'PORT (?<port>[1-9][0-9]{0,4})\r?\nUSER (?<user>[a-zA-Z_][a-zA-Z_0-9.-]*\$?)\r?\n' +
+                '(?<keys>LOGIN [^\r\n]+\r?\nHOST [^\r\n]+)\z'
+            if ($Setup -cnotmatch $setupPattern) {
+                throw 'Incomplete connection block. In Window A copy from & { through the final } and try again.'
+            }
+            $Server = $Matches.host -creplace '(?m)^SERVER |\r?\n',''
+            $Port = [int]$Matches.port
+            $User = $Matches.user
+            $pair = $Matches.keys
+            if ($Port -gt 65535) { throw 'Port outside the valid range. Check Step 3.' }
+            Assert-Server $Server
+            $target = Read-Verification -Text $pair
+        } else {
+            if (-not $Server) { $Server = Read-SetupAnswer 'Enter the server address shown in Window A' }
+            Assert-Server $Server
+            $target = Read-Verification
+        }
+        $target.Server = $Server
+        $target.Port = $Port
+        $target.User = $User
+        $target.Tested = $false
+    }
+    Write-Host "2. Compare the user, address, port and SHA256 with Window A for $($target.User)@$($target.Server) on port $($target.Port)"
+    Write-Host $target.Fingerprint
+    if ((Read-SetupAnswer 'All four match Window A? Type Y, then Enter [y/N]') -notmatch '\A[yY]\z') {
+        $script:Endpoint = $null
+        Write-Host 'Stopped. No connection was made. Verify the host key independently.'
+        return
+    }
+    if ($action) {
+        if ($Switch) {
+            Write-Host 'OpenSSH network access will stop. You have five minutes to confirm from a new login.'
+            Write-Host 'Check your other users, scheduled tasks and recovery console first.'
+            $word = 'SWITCH'
+        } else {
+            Write-Host 'Confirmation keeps OpenSSH network access disabled after reboot.'
+            $word = 'CONFIRM'
+        }
+        if ((Read-SetupAnswer "Type $word and press Enter to proceed") -cne $word) {
+            Write-Host 'Cancelled. No server command was sent.'
+            return
+        }
+    }
+    $script:Endpoint = $target
+    # A previous successful attempt cannot authorize a switch after a failed retry.
+    if (-not $action) { $target.Tested = $false }
+    $status = $null
+    Invoke-PinnedSsh $target $action ([ref]$status)
+    if ($null -eq $status -or $status -ne 0) {
+        if ($action) {
+            Write-SetupLine 'A | Setup' 'Press Enter to check the switch status and timer now.'
+            throw "Could not verify --$action (SSH status $status). Keep Window A open. Check the server state before retrying."
+        }
+        if ($status -ge 1 -and $status -le 254) {
+            Show-LoginRetry $status
+            return
+        }
+        throw "SSH ended without a reliable login result (status $status). Keep Window A open. Read the SSH error above. Stop if the host key differs."
+    }
+    if (-not $action) {
+        $target.Tested = $true
+        Write-Host '[OK] Login test finished. You are back in PowerShell on your PC.'
+        Write-SetupLine 'A | Setup' 'Step 7: press Enter to report your result. At Step 8 follow that page.'
+    } else {
+        Write-Host '[OK] Server command finished. You are back in PowerShell on your PC.'
+        Write-SetupLine 'A | Setup' 'Check the status now. Press Enter only if Step 8 is still open.'
+    }
+}
+
+Export-ModuleMember -Function New-HotStoneKey, Use-HotStoneKey, Copy-HotStonePublicKey, Get-HotStoneKeyFingerprint, Connect-HotStone

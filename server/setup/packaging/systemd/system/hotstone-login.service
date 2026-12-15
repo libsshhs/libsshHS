@@ -1,0 +1,31 @@
+[Unit]
+Description=HotStone authenticated login broker and admission controller
+Wants=network-online.target
+After=network-online.target systemd-user-sessions.service
+
+[Service]
+Type=simple
+User=root
+ExecStartPre=/usr/bin/systemd-sysusers /usr/lib/sysusers.d/hotstone-login.conf
+ExecStart=/usr/bin/python3 -I -B /usr/lib/hotstone-login/login_server.py --managed-listener --settings /var/lib/hotstone-login/active.toml
+ExecReload=/bin/kill -HUP $MAINPID
+StandardOutput=null
+StandardError=journal
+UMask=0077
+LimitCORE=0
+MemoryMax=1G
+OOMPolicy=continue
+OOMScoreAdjust=-500
+TasksMax=128
+RuntimeDirectory=hotstone-login
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+KillMode=mixed
+TimeoutStopSec=10s
+Restart=on-failure
+RestartSec=2s
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=300
+
+[Install]
+WantedBy=multi-user.target

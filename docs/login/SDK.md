@@ -1,18 +1,20 @@
-# libsshHS für eigene Anwendungen
+# Embedding libsshHS in your application
 
-Dieses SDK enthält die nativen SSH-2-Bibliotheken für **Client und Server** in Version **0.12.0-beta.3**, ABI **1**, für Linux x86-64 und Windows x64. Der öffentliche C-Header `include/libsshHS.h` ist auch aus C++ nutzbar. Anwendungen können eine Rolle oder beide laden. Der native Code stammt bytegleich aus den vier Release-SDKs. Zu diesem Bündel gehören eine CMake-Paketkonfiguration und die zusätzliche Python-Anbindung `python/libsshhs.py`.
+The SDK includes the native SSH-2 **client and server** libraries for Linux x86-64 and Windows x64, version **0.12.0-beta.3**, ABI **1**. C and C++ applications can use either role or both through the public header, `include/libsshHS.h`. The native binaries are byte-for-byte copies of those in the four platform- and role-specific release SDKs. The bundle also includes a CMake package configuration and the Python binding in `python/libsshhs.py`.
 
-## Einbinden mit CMake
+## Build with CMake
 
-Entpacke das SDK in ein eigenes Verzeichnis. Ein Projekt mit eigener `main.c` kann die Bibliotheken so einbinden.
+Extract the SDK into its own directory. In your application directory, save the following as `CMakeLists.txt` alongside `main.c`.
 
 ```cmake
 cmake_minimum_required(VERSION 3.16)
-project(mein_ssh_programm LANGUAGES C)
+project(ssh_example LANGUAGES C)
 find_package(libsshHS CONFIG REQUIRED COMPONENTS client server)
-add_executable(mein_ssh_programm main.c)
-target_link_libraries(mein_ssh_programm PRIVATE libsshHS::client libsshHS::server)
+add_executable(ssh_example main.c)
+target_link_libraries(ssh_example PRIVATE libsshHS::client libsshHS::server)
 ```
+
+This `main.c` prints the version of each library and checks both against the ABI version in the header.
 
 ```c
 #include <stdio.h>
@@ -25,21 +27,27 @@ int main(void) {
 }
 ```
 
-Konfiguriere mit `cmake -S . -B build -DCMAKE_PREFIX_PATH="/absoluter/Pfad/zum/SDK"` und baue mit `cmake --build build`. Unter Windows verwende einen x64-MSVC-kompatiblen Compiler und liefere die benötigten DLLs aus `windows-x64/bin` bei deiner Anwendung mit. Unter Linux benötigt der Prozess die Bibliotheken in `linux-x64/lib` und die OpenSSL-3-Laufzeit mit `libcrypto.so.3`. Auf Debian 13 stellen `libsshhs-client1` und `libsshhs-server1` die nativen Laufzeitbibliotheken bereit.
+Configure the project with `cmake -S . -B build -DCMAKE_PREFIX_PATH="/absolute/path/to/SDK"`, using the path to the extracted SDK. Then run `cmake --build build`.
 
-## Eine echte Verbindung bedienen
+On Windows, use an x64 MSVC-compatible compiler and ship the required DLLs from `windows-x64/bin` alongside your executable. On Linux, the process needs the libraries in `linux-x64/lib` and the OpenSSL 3 runtime (`libcrypto.so.3`). On Debian 13, the `libsshhs-client1` and `libsshhs-server1` packages provide the native runtime libraries.
 
-1. Deine Anwendung öffnet als Client eine TCP-Verbindung zum gewünschten Host und Port. Als Server bindet sie den gewählten Port und nimmt Verbindungen an. Jeder Transport bekommt einen eigenen Kontext aus `libsshHS_client_new` oder `libsshHS_server_new`. Der Listener kann während aktiver Sitzungen weitere Verbindungen annehmen.
-2. Der Client registriert mit `libsshHS_client_add_session` die gewünschten Shell-, Exec- oder Subsystemkanäle. Der Server aktiviert mit `libsshHS_server_set_session_handler` die Ereignisse für diese Dienste. `libsshHS_config` enthält den Benutzernamen und die öffentlichen Schlüssel. Der Client hinterlegt den unabhängig geprüften Hostschlüssel für das betreffende Ziel. `*_start` beginnt den SSH-Austausch.
-3. Rufe `*_next` auf und beantworte das angeforderte Ereignis mit `*_reply`. Bei `READ` liefert die Anwendung empfangene Bytes. Bei `WRITE` schreibt sie den gesamten Block. Für `SIGN` stellt sie eine Signatur bereit. Die Bibliothek kann mit `*_key_import` und `*_key_sign` selbst Ed25519-Schlüsseldateien verwenden. Begrenze die Zeit bis zur abgeschlossenen Authentifizierung einschließlich blockierender Ein-/Ausgabe.
-4. Nach erfolgreicher Anmeldung erhält der Server unter anderem `CHANNEL_PTY`, `CHANNEL_SERVICE` und `CHANNEL_STDIN`. Die Anwendung entscheidet anhand des authentifizierten Kontos, welche Betriebssystemdienste sie öffnet. Sie liefert stdout, stderr und den Exitstatus zurück. `CHANNEL_FINISHED` beendet einen einzelnen Kanal. Der Kontext gehört zum Transport und wird bei dessen Ende freigegeben. Der Listener lebt unabhängig davon weiter.
+## Handle an SSH connection
 
-Der Header beschreibt die Besitzregeln, Längen, Rückgabewerte und Ereignisdaten jeder Rolle. Er enthält außerdem die Schnittstellen für SFTP v3, parallele Kanäle, Zertifikate, Sicherheits-Schlüssel, Rekeying sowie TCP-, Unix-Socket- und Agent-Weiterleitungen. Die Konfigurationsprofile und ihre zulässigen Kombinationen stehen bei den jeweiligen Funktionen.
+1. As a client, open a TCP connection to the target host and port. As a server, bind a listener to the chosen port and accept incoming connections. Create one context per connection with `libsshHS_client_new` or `libsshHS_server_new`. The listener can accept new connections while other sessions are active.
+2. On the client, call `libsshHS_client_add_session` to request shell, exec or subsystem channels. On the server, call `libsshHS_server_set_session_handler` to receive events for those services. Set the username and public keys in `libsshHS_config`. Configure the client with the host key you independently verified for this endpoint. Call `*_start` to begin the SSH handshake.
+3. Call `*_next` to get an event and respond with `*_reply`. For `READ`, supply the bytes received from the socket. For `WRITE`, write the entire buffer. For `SIGN`, supply a signature. To sign with an Ed25519 key file, use `*_key_import` and `*_key_sign`. Set an authentication deadline that also covers blocking I/O.
+4. After authentication, the server receives channel events such as `CHANNEL_PTY`, `CHANNEL_SERVICE` and `CHANNEL_STDIN`. Use the authenticated account to decide which operating system services to open. Return standard output, standard error and the exit status. `CHANNEL_FINISHED` marks the end of one channel. Free the context when its transport connection ends. The listener can continue accepting connections.
 
-## Python-Anbindung
+The header documents ownership, buffer lengths, return values and event data for each role. It also covers SFTP v3, concurrent channels, certificates, security keys, rekeying, and TCP, Unix socket and SSH agent forwarding. Each function documents the configuration profiles it supports and which combinations are valid.
 
-Nimm das Verzeichnis `python` in den Modulpfad deiner Anwendung auf. `libsshhs.Library("client", pfad)` bzw. `libsshhs.Library("server", pfad)` lädt die betreffende native Bibliothek. Ein Objekt kann nacheinander oder gleichzeitig voneinander unabhängige Verbindungen bedienen. Pro `run` wird ein eigener nativer Kontext erzeugt. Die Anwendung übergibt Socket-Lese-/Schreibfunktionen, einen Signierer und einen Handler für Kanalereignisse. `sftp=True` wählt das native SFTP-Profil. Der C-Header bietet den gesamten Funktionsumfang. Die Python-Anbindung deckt Sitzungen und SFTP sowie auf dem Server einen wählbaren TCP-Endpunkt mit `forward=(kind, address_bytes, port)` ab.
+## Python binding
 
-## SDK aus den Rollenpaketen bauen
+Add the SDK's `python` directory to your application's module search path. Load the native library with `libsshhs.Library("client", path)` or `libsshhs.Library("server", path)`. One `Library` instance can handle independent connections sequentially or concurrently. Each call to `run` creates its own native context. Pass in socket read and write functions, a signer and a channel event handler.
 
-Lege die vier freigegebenen Rollenarchive für Windows und Linux sowie ihre geprüfte Datei `SHA256SUMS` unter `output/sdk/0.12.0-beta.3` ab. Führe im Quellbaum `python tools/package_sdk_bundle.py` aus. Das Archiv `libsshHS-0.12.0-beta.3-SDK-standalone.zip` enthält beide nativen Rollen, den C-Header, die CMake-Ziele, die Python-Anbindung und Lizenzen. Auf Windows und Linux prüft `python tests/sdk_bundle.py` das entpackte Archiv mit einem externen C/C++-Programm und Python. Dafür werden Compiler, CMake und das Python-Modul `cryptography` benötigt.
+The binding supports session channels and SFTP. Pass `sftp=True` to select the native SFTP profile. On the server, use `forward=(kind, address_bytes, port)` to select a TCP forwarding endpoint. The C header exposes the full API.
+
+## Linux login service and Windows client
+
+Revision 3 of the SDK includes the C++20 adapter, the patch for UnifiedSSH 1.19 and the transport tests in `integrations/unifiedssh`. The Windows application loads `hotstone/sshhs_client.dll` from its installation directory and checks the ABI version. The adapter connects the SSH event loop to the terminal, command output, the SFTP file browser, SSH gateways and fixed TCP forwarding. The Windows client tested with login service revision 8 is UnifiedSSH 1.19.1-hotstone.7. Its portable ZIP includes the application and native runtime. A separate updater is available for existing installations. To open an existing HotStone profile named `work`, run `UnifiedSSH.exe --hotstone work`.
+
+The [standalone Debian 13 amd64 setup](https://docs.libsshhs.org/hotstone-login.html) includes `hotstone-login 0.1.0~preview.11-3` and its matching native server runtime. Its service provides interactive sessions, remote commands and optional SFTP. The [signed project APT repository](https://libsshhs.org/download.html#deb) supplies `hotstone-login 0.1.0~preview.1-8` and `hotstone-client 0.1.0~preview.1-4`. [Native SDK and client profiles](https://docs.libsshhs.org/persistent-login.html)

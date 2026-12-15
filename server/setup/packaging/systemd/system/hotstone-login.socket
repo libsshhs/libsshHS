@@ -1,0 +1,15 @@
+[Unit]
+Description=Retired HotStone socket frontend (Preview 4 uses hotstone-login.service)
+# This compatibility condition is never created by Preview 4. The installer
+# stops/disables the old frontend during the guarded one-time migration.
+ConditionPathExists=/run/hotstone-login/legacy-socket-compatibility
+
+[Socket]
+ListenStream=127.0.0.1:2223
+FreeBind=yes
+Accept=no
+Service=hotstone-login.service
+Backlog=128
+KeepAlive=yes
+NoDelay=yes
+

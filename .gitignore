@@ -30,3 +30,15 @@ desktop.ini
 /*/packages/**/examples/client
 /*/packages/**/examples/server
 /*/packages/**/examples/einbetten
+
+# Local inputs and outputs of the standalone Debian setup build.
+/server/setup/README.md
+/server/setup/CHANGELOG.md
+/server/setup/native/
+/server/setup/native-target/
+/server/setup/native-build/
+/server/setup/dist/
+/server/setup/vendor/*
+!/server/setup/vendor/native-build.json
+/server/setup/test-results/
+/server/Windows/

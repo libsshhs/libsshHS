@@ -1,0 +1,7 @@
+[Unit]
+Description=Allow five minutes to confirm a fresh HotStone login
+
+[Timer]
+OnActiveSec=5min
+AccuracySec=1s
+Unit=hotstone-login-restore-openssh.service

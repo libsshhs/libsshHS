@@ -1,0 +1,12 @@
+[Unit]
+Description=Retired HotStone legacy worker (run hotstone-login-setup)
+
+[Service]
+User=hotstone-transport
+ExecStart=/usr/bin/false
+StandardInput=socket
+StandardOutput=null
+StandardError=journal
+UMask=0077
+KillMode=control-group
+TimeoutStopSec=5s

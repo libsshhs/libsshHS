@@ -8,7 +8,9 @@ The combined SDK provides both native roles, `libsshHS::client` and `libsshHS::s
 
 ## Shell, command execution and SFTP
 
-The HotStone CLI and the Debian login service use libsshHS on both sides. A systemd socket on a configurable TCP port starts a worker under the enrolled Linux account for each incoming connection. Multiple logins can remain active independently. The CLI authenticates the pinned host and supports an interactive terminal, remote commands and file transfers. [Account and service configuration](docs/login/Anleitung.md) · [Server and client installation guide](docs/guides/libsshHS-Server-Client-Guide-0.12.0-beta.3-EN.md) · [Verification](docs/login/Pruefbericht.md)
+[Install HotStone Server Preview 11-3 on Debian 13 amd64](docs/login/Installation.md). Use a root shell to install the service and choose a separate Linux account for SSH. The wizard guides you through Ed25519 enrollment, tests a login and starts `hotstone-login.service`. A separate connection from your computer verifies access. You can keep OpenSSH or switch with a five-minute recovery timer.
+
+The [standalone setup sources](server/setup/BUILD.md) include the installer, Windows helper, service, packaging and tests. The installer uses a dedicated native server build. The [signed APT repository](https://libsshhs.org/download.html#deb) supplies the earlier service `0.1.0~preview.1-8`. The client supports pinned host keys, interactive shells, remote commands and file transfers. [Client profiles and service management](docs/login/Anleitung.md) · [SDK integration guide](docs/guides/libsshHS-Server-Client-Guide-0.12.0-beta.3-EN.md)
 
 The public API is in [include/libsshHS.h](include/libsshHS.h). The [client examples](client/examples) and [server examples](server/examples) use that interface. To build the libraries from source, install Rust, a C compiler and the OpenSSL 3 development files, then run `cargo build --workspace --release --locked`.
 

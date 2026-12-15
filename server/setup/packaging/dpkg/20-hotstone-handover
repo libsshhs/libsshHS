@@ -1,0 +1,2 @@
+# HotStone: protect a pending OpenSSH handover, including direct dpkg.
+pre-invoke=if [ -x /usr/lib/hotstone-login/hotstone-package-guard ]; then /usr/lib/hotstone-login/hotstone-package-guard --dpkg-pre; fi
