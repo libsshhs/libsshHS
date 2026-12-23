@@ -62,7 +62,7 @@ def main():
     opt = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="hotstone-p10-") as tmp:
         work = Path(tmp)
-        for name in ("user", "original", "replacement", "encrypted"):
+        for name in ("user", "original", "replacement", "encrypted", "oversize"):
             password = "fixture" if name == "encrypted" else ""
             sp.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", password, "-f", name],
                    cwd=work, check=True, timeout=15)
@@ -120,13 +120,8 @@ def main():
                 assert fp == encrypted
                 connect(child)
             print("P45: encrypted host key signed the OpenSSH handshake; wrong passphrase rejected")
+        # Overwriting the generated file keeps its private access rules, also on Windows.
         (work / "oversize").write_bytes(b"x" * 16385)
-        (work / "oversize").chmod(0o600)
-        if os.name == "nt":  # Like a key from ssh-keygen: no access rules inherited from the folder.
-            sid = sp.check_output(["powershell.exe", "-NoProfile", "-Command",
-                                   "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value"], text=True).strip()
-            sp.run(["icacls", "oversize", "/inheritance:r", "/grant:r", f"*{sid}:F"],
-                   cwd=work, check=True, stdout=sp.DEVNULL)
         cases = {"absent": None, "encrypted": "unencrypted", "oversize": "16 KiB"}
         if os.name == "posix":
             (work / "replacement").chmod(0o644)
