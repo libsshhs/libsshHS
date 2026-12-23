@@ -1,0 +1,57 @@
+.TH HOTSTONE 1 "" "libsshHS" "User Commands"
+.SH NAME
+hotstone \- SSH shell and SFTP client with pinned host keys
+.SH SYNOPSIS
+.B hotstone keygen
+.I FILE
+.br
+.B hotstone fingerprint
+.I FILE
+.br
+.B hotstone profile
+.I NAME
+.BI \-\-host " HOST" " \-\-user " USER " \-\-identity " FILE " \-\-host\-key " FILE " \-\-fingerprint " SHA256
+.br
+.BR "hotstone " { shell | exec | get | put | ls | mkdir | mv | rm | rmdir }
+.IR NAME " [" ARGUMENT ...]
+.SH DESCRIPTION
+Opens a login shell, runs a command or transfers files through libsshHS. A
+profile stores the server address, the account, the path of the private key and
+the verified host key. A connection to a server with another host key fails.
+.SH COMMANDS
+.TP
+.B keygen
+Generate an Ed25519 key pair. It asks for a passphrase unless
+.B \-\-no\-passphrase
+is given.
+.TP
+.B fingerprint
+Show the SHA-256 fingerprint of a public key.
+.TP
+.B profile
+Save a connection. The host public key has to match the fingerprint you obtained
+over a trusted path. Use
+.B \-\-update
+to replace a profile.
+.TP
+.BR shell ", " exec
+Open a login shell or run one command string. The exit status is that of the
+remote command, or 255 if the connection failed.
+.TP
+.BR get ", " put
+Download or upload one file.
+.B put
+keeps an existing remote file unless
+.B \-\-replace
+is given.
+.TP
+.BR ls ", " mkdir ", " mv ", " rm ", " rmdir
+List or change remote directory entries.
+.SH FILES
+.TP
+.I ~/.config/hotstone/NAME.json
+Connection profiles.
+.SH SEE ALSO
+.BR ssh (1),
+.BR sftp (1),
+https://docs.libsshhs.org/

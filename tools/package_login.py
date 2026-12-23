@@ -7,6 +7,8 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from debian_pakete import documents, manual, md5sums
+
 ROOT = Path(__file__).resolve().parents[1]
 CLIENT = ROOT / "client" / "login"
 SERVER = ROOT / "server" / "login"
@@ -19,6 +21,13 @@ CLIENT_FILES += [BINDING]
 SERVER_FILES = [SERVER / name for name in ("hotstone_logind.py", "channel.py", "enroll.py", "listener_config.py", "sftp_service.py")]
 SERVER_FILES += [SERVER.parent / "examples/sftp_root.py", SERVER.parent / "examples/forward_endpoints.py",
                  CLIENT / "login_keys.py", BINDING]
+ABOUT = {
+    True: (" Runs the login shell, commands and SFTP of one Linux account for one authorized",
+           " Ed25519 key. A systemd socket starts a separate process for each connection."),
+    False: (" Opens login shells, runs commands and transfers files through libsshHS. Each",
+            " connection profile pins the host key of its server."),
+}
+EPOCH = "1796601600"
 RUNTIME_FILES = {
     "python-3.14.10-embed-amd64.zip": "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159",
     "cryptography-51.0.1-cp311-abi3-win_amd64.whl": "4cff43c6fde29acf0466adca952a9be5832e08fc4486d2e2bc500578b15c4854",
@@ -53,7 +62,10 @@ def deb(stage, server, output):
         listener = command.with_name("hotstone-login-listen")
         listener.write_text('#!/bin/sh\nexec /usr/bin/python3 -I -B /usr/lib/hotstone-login/listener_config.py "$@"\n')
         listener.chmod(0o755)
-    install(ROOT / "LICENSE", tree / "usr/share/doc" / name / "copyright")
+        manual(tree, listener.name)
+    manual(tree, command.name)
+    os.environ.setdefault("SOURCE_DATE_EPOCH", EPOCH)
+    documents(tree, name, APP, source=name)
     install(ROOT / "docs/login/Anleitung.md", tree / "usr/share/doc" / name / "Anleitung.md")
     control = tree / "DEBIAN/control"
     control.parent.mkdir()
@@ -61,12 +73,15 @@ def deb(stage, server, output):
     control.write_text(f"Package: {name}\nVersion: {APP}\nArchitecture: amd64\nSection: net\nPriority: optional\n"
                        "Maintainer: libsshHS contributors <info@libsshhs.org>\n"
                        f"Depends: libsshhs-{role}1 (= 0.12.0~beta.3-1), python3 (>= 3.11), python3-cryptography{extra}\n"
-                       f"Description: HotStone SSH {'per-user login service' if server else 'shell and SFTP client'}\n")
+                       "Homepage: https://libsshhs.org/\n"
+                       f"Description: HotStone SSH {'per-user login service' if server else 'shell and SFTP client'}\n"
+                       + "\n".join(ABOUT[server]) + "\n", encoding="utf-8", newline="\n")
+    md5sums(tree)
     for p in tree.rglob("*"):
         if p.is_dir():
             p.chmod(0o755)
     subprocess.run(["dpkg-deb", "--root-owner-group", "--build", tree, output / f"{name}_{APP}_amd64.deb"], check=True,
-                   env={**os.environ, "SOURCE_DATE_EPOCH": "1796601600"})
+                   env={**os.environ, "SOURCE_DATE_EPOCH": EPOCH})
 
 
 def windows(output):

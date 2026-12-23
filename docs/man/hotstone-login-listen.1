@@ -1,0 +1,37 @@
+.TH HOTSTONE\-LOGIN\-LISTEN 1 "" "libsshHS" "User Commands"
+.SH NAME
+hotstone\-login\-listen \- set the address and account of the HotStone login socket
+.SH SYNOPSIS
+.B hotstone\-login\-listen \-\-user
+.I USER
+.RB [ \-\-listen
+.IR ADDRESS ]
+.RB [ \-\-port
+.IR PORT ]
+.RB [ \-\-forward
+.IR "DIRECTION ADDRESS PORT" ]
+.SH DESCRIPTION
+Writes the systemd settings of the login service. Run it with root privileges
+after
+.BR hotstone\-login\-setup (1).
+It prints the systemctl commands that start or restart the socket.
+.SH OPTIONS
+.TP
+.BI \-\-user " USER"
+Ordinary Linux account that owns the keys and shells.
+.TP
+.BI \-\-listen " ADDRESS"
+Local IP address to bind. The default is 127.0.0.1.
+.TP
+.BI \-\-port " PORT"
+TCP port. The default is 2223. A forwarding listener needs its own port.
+.TP
+.BI \-\-forward " DIRECTION ADDRESS PORT"
+Configure a separate listener for one exact endpoint. The direction is
+.B direct
+or
+.BR remote .
+.SH SEE ALSO
+.BR hotstone\-login\-setup (1),
+.BR systemd.socket (5),
+https://docs.libsshhs.org/

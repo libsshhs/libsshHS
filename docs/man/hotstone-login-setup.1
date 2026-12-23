@@ -1,0 +1,34 @@
+.TH HOTSTONE\-LOGIN\-SETUP 1 "" "libsshHS" "User Commands"
+.SH NAME
+hotstone\-login\-setup \- authorize a client key for the HotStone login service
+.SH SYNOPSIS
+.B hotstone\-login\-setup \-\-authorize
+.I FILE
+.RB [ \-\-host\-key
+.IR FILE ]
+.RB [ \-\-listen
+.IR ADDRESS ]
+.RB [ \-\-port
+.IR PORT ]
+.SH DESCRIPTION
+Prepares the login service for the current account. It creates an Ed25519 host
+key if needed, stores the trusted client key and prints the fingerprints and the
+command that configures the system socket. Run it as the ordinary account that
+will own the sessions, not as root.
+.SH OPTIONS
+.TP
+.BI \-\-authorize " FILE"
+Public Ed25519 key of the client. It replaces the previously authorized key.
+.TP
+.BI \-\-host\-key " FILE"
+Use an existing private Ed25519 host key during the first setup.
+.TP
+.BI \-\-listen " ADDRESS" "\fR, \fP" \-\-port " PORT"
+Endpoint for the printed socket command. The default is 127.0.0.1 port 2223.
+.SH FILES
+.TP
+.I ~/.config/hotstone\-login/
+Host key pair and authorized client key.
+.SH SEE ALSO
+.BR hotstone\-login\-listen (1),
+https://docs.libsshhs.org/

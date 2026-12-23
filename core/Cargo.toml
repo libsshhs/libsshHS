@@ -11,7 +11,8 @@ path = "../tests/sanitizers/delivery.rs"
 crate-type = ["staticlib"]
 
 [dependencies]
-curve25519-dalek = { version = "4.1.3", default-features = false }
+# RUSTSEC-2026-0620: releases before 5.1.0 miscalculate in the AVX-512 backend.
+curve25519-dalek = { version = "5.1.0", default-features = false }
 base64ct = "1.8"
 bcrypt-pbkdf = { version = "0.11", features = ["zeroize"] }
 openssl = "0.10"

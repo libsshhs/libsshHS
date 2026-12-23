@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess as sp
 import tempfile
 from setup_runtime import run
@@ -36,8 +37,24 @@ def save(path, value):
     write(path, json.dumps(value).encode(), 0o600)
 
 
+LOCK = Path("/run/hotstone-login-setup.lock")
+_OWNER = 0
+
+
 def lock():
-    stream = open("/run/hotstone-login-setup.lock", "a")
+    # flock() needs only an open descriptor, even a read-only one. A lock file that
+    # other accounts can open lets any of them block setup, recovery and upgrades.
+    fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+    stream = os.fdopen(fd, "a")
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != _OWNER
+                or info.st_nlink != 1 or info.st_mode & 0o022):
+            raise PermissionError(tr("Unsichere Setup-Sperrdatei: ", "Untrusted setup lock file: ") + str(LOCK))
+        os.fchmod(fd, 0o600)  # Earlier previews created this file world-readable.
+    except BaseException:
+        stream.close()
+        raise
     try:
         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:

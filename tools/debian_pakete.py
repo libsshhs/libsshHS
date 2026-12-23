@@ -99,16 +99,25 @@ def control(stage, name, version, arch, depends, summary, about, section, extra=
     return meta
 
 
-def documents(stage, name, version):
+def documents(stage, name, version, source="libsshhs"):
     docs = stage / "usr/share/doc" / name
     copy(ROOT / "LICENSE", docs / "copyright")
     # dpkg policy requires this file. The date follows SOURCE_DATE_EPOCH.
     date = formatdate(int(os.environ["SOURCE_DATE_EPOCH"]), usegmt=True).replace("GMT", "+0000")
-    text = (f"libsshhs ({version}) unstable; urgency=medium\n\n  * Binary package of this upstream version.\n\n"
+    text = (f"{source} ({version}) unstable; urgency=medium\n\n  * Binary package of this upstream version.\n\n"
             f" -- libsshHS contributors <info@libsshhs.org>  {date}\n")
     (docs / "changelog.Debian.gz").write_bytes(gzip.compress(text.encode(), 9, mtime=0))
     (docs / "changelog.Debian.gz").chmod(0o644)
     return docs
+
+
+def manual(stage, command):
+    """Install docs/man/COMMAND.1 compressed and without a build timestamp."""
+    page = stage / "usr/share/man/man1" / f"{command}.1.gz"
+    page.parent.mkdir(parents=True, exist_ok=True)
+    text = (ROOT / "docs/man" / f"{command}.1").read_text(encoding="utf-8")
+    page.write_bytes(gzip.compress(text.encode("utf-8"), 9, mtime=0))
+    page.chmod(0o644)
 
 
 def pack(stage, name, version, arch, dest):
@@ -210,6 +219,7 @@ def soname_packages(sdk_root, output):
             if adapter.is_file():
                 copy(adapter, stage / "usr/lib/hotstone-testserver" / name, 0o644)
         documents(stage, "hotstone-testserver", version)
+        manual(stage, "hotstone-testserver")
         control(stage, "hotstone-testserver", version, "all",
                 f"libsshhs-server1 (= {version}), python3:any, python3-cryptography",
                 "One-command HotStone SSH test listener",

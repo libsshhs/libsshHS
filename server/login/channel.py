@@ -12,6 +12,8 @@ from pathlib import Path
 
 
 def resize(fd, dimensions):
+    if len(dimensions) != 16:
+        raise ValueError("An SSH terminal size has exactly sixteen bytes")
     cols, rows, width, height = struct.unpack(">4I", dimensions)
     size = (min(value, 65535) for value in (rows, cols, width, height))
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("4H", *size))
@@ -31,9 +33,15 @@ MODES = {start + offset: (group, getattr(termios, name))
 
 
 def setup_terminal(fd, body):
+    if len(body) < 24:
+        raise ValueError("Truncated SSH terminal request")
     length = int.from_bytes(body[:4], "big")
+    if length > 256 or len(body) < 4 + length + 20:
+        raise ValueError("Invalid SSH terminal name length")
     name = body[4:4 + length].decode("ascii")
     rest = body[4 + length:]
+    if int.from_bytes(rest[16:20], "big") != len(rest) - 20:
+        raise ValueError("Invalid SSH terminal modes length")
     resize(fd, rest[:16])
     modes = rest[20:]  # The native library validates both SSH strings.
     attrs = termios.tcgetattr(fd)
@@ -41,6 +49,8 @@ def setup_terminal(fd, body):
         opcode = modes[i]
         if opcode == 0 or opcode >= 160:
             break
+        if len(modes) - i < 5:
+            raise ValueError("Truncated SSH terminal mode")
         value = int.from_bytes(modes[i + 1:i + 5], "big")
         if opcode in MODES:
             group, flag = MODES[opcode]
@@ -78,6 +88,8 @@ class Channel:
             raise
 
     def start(self, service, arg, account, env):
+        if self.process is not None or len(arg) > 32768 or b"\x00" in arg:
+            return False
         shell = account.pw_shell
         if service == 1:
             argv, executable = ["-" + Path(shell).name], shell
@@ -160,11 +172,14 @@ class Channel:
                 os.close(fd)
                 if fd == self.master:
                     self.master = None
-        if not self.outputs and self.process.poll() is not None:
+        if self.process is not None and not self.outputs and self.process.poll() is not None:
             self.sent_exit = True
             status = self.process.returncode
             if status < 0:
-                name = signal.Signals(-status).name.removeprefix("SIG").encode()
+                try:
+                    name = signal.Signals(-status).name.removeprefix("SIG").encode()
+                except ValueError:  # Real-time signals between SIGRTMIN and SIGRTMAX have no name.
+                    name = f"signal-{-status}@hotstone.local".encode("ascii")
                 return b"\x03" + struct.pack(">I", len(name)) + name + bytes(9)
             return struct.pack(">BI", 0, status)
         return b""

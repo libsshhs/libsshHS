@@ -4,6 +4,8 @@ Use the [installation guide](../../docs/login/Installation.md) to install a serv
 
 ## Reproduce the installer
 
+This checkout contains corrections made after Preview 11-3, so its archive differs from the published one. To reproduce the published SHA-256, run the steps below from commit `733121481782c505821feb5da6d65efee5a67b51`.
+
 1. **Debian build machine, ordinary user terminal.** Start in the repository root with Git, Python 3, dpkg-deb, xz, tar and wget available. Paste this block and press Enter. Wait for the message confirming the release inputs. The importer checks the complete archive against a pinned digest before copying the original release notes, native package and rollback packages into ignored paths. It leaves differing local files untouched.
 
 ```sh

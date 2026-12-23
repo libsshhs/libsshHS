@@ -517,7 +517,7 @@ class SecurityKeyPolicy:
         try:
             with self.lock:
                 return self._record(counter)
-        except sqlite3.OperationalError as exc:
+        except sqlite3.DatabaseError as exc:  # Also covers a damaged database file.
             # The low byte is the primary result code: 5 is BUSY and 6 is LOCKED.
             busy = getattr(exc, "sqlite_errorcode", 0) & 0xFF in (5, 6) or "locked" in str(exc)
             reason = "busy" if busy else "UNUSABLE, check the counter database"

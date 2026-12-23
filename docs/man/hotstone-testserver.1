@@ -1,0 +1,51 @@
+.TH HOTSTONE\-TESTSERVER 1 "" "libsshHS" "User Commands"
+.SH NAME
+hotstone\-testserver \- one-command HotStone SSH test listener
+.SH SYNOPSIS
+.B hotstone\-testserver
+.RB ( \-\-public\-key | \-\-user\-ca | \-\-security\-key )
+.I FILE
+.RB [ \-\-host\-key
+.IR FILE ]
+.RB [ \-\-listen
+.IR ADDRESS ]
+.RB [ \-\-port
+.IR PORT ]
+.RI [ OPTION ...]
+.SH DESCRIPTION
+Serves the account
+.B hotstone
+in the foreground for one authorized Ed25519 key and fixed test commands.
+It is meant for interoperability tests of the libsshHS libraries and never
+starts a system shell. Run it as an unprivileged user.
+.PP
+The listener ends after the first successful connection unless
+.B \-\-completed\-connections
+allows more. Without
+.B \-\-host\-key
+it uses a temporary host key.
+.SH OPTIONS
+.TP
+.BI \-\-public\-key " FILE"
+Authorize one OpenSSH Ed25519 public key.
+.TP
+.BI \-\-user\-ca " FILE"
+Trust an OpenSSH Ed25519 CA for user certificates with the principal hotstone.
+.TP
+.BI \-\-security\-key " FILE"
+Authorize one OpenSSH Ed25519-SK public key.
+.TP
+.BI \-\-host\-key " FILE"
+Reuse a private Ed25519 host key that only the service account can read.
+.TP
+.BI \-\-listen " ADDRESS"
+Numeric address to bind. The default is 127.0.0.1.
+.TP
+.BI \-\-port " PORT"
+TCP port from 1024 to 65535. The default is 2222.
+.TP
+.B \-\-help
+Show all options, including the SFTP, terminal and forwarding profiles.
+.SH SEE ALSO
+.BR ssh (1),
+https://docs.libsshhs.org/
