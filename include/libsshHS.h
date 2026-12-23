@@ -367,7 +367,8 @@ LIBSSHHS_SERVER_API int32_t libsshHS_server_add_session_account(libsshHS_server 
  * is synthesized for interrupted commands. */
 /* Channel events use the local ID in value. All u32 and SSH strings are big-endian.
  * Server PTY data: SSH string terminal, four u32 dimensions in struct order,
- * SSH string modes. Reply byte 1 to allocate, 0 to deny. RESIZE: four u32,
+ * SSH string modes. The terminal name is empty if the client has no TERM; leave
+ * TERM unset then. Reply byte 1 to allocate, 0 to deny. RESIZE: four u32,
  * acknowledge empty. SERVICE: byte service + raw argument. Reply 1 only if the
  * application accepts this service for this account, else 0. A forced command
  * is always presented as the effective EXEC. One service can start per channel.

@@ -59,6 +59,10 @@ class ChannelTests(unittest.TestCase):
     def test_terminal_requests_are_checked_before_use(self):
         self.channel.pty(request(b"\x35\0\0\0\0\0"))  # ECHO off
         self.assertEqual(self.channel.term, "xterm")
+        unnamed = Channel()
+        self.addCleanup(unnamed.close)
+        unnamed.pty(request(name=b""))  # ssh -tt without TERM
+        self.assertEqual(unnamed.term, "")
         for body in (b"", request()[:-1], request() + b"\0", request(b"\x35\0"),
                      struct.pack(">I", 0xffffffff) + bytes(40)):
             with self.subTest(body=body), self.assertRaises(ValueError):

@@ -64,7 +64,7 @@ fn terminal_modes(bytes: &[u8]) -> bool {
 fn encode_pty(terminal: &[u8], dimensions: [u32; 4], modes: &[u8]) -> Option<Vec<u8>> {
     // An empty modes string requests the defaults. Encode an empty opcode list as TTY_OP_END.
     let modes = if modes.is_empty() { &[0] } else { modes };
-    if !valid_name(terminal) || !terminal_modes(modes) {
+    if !(terminal.is_empty() || valid_name(terminal)) || !terminal_modes(modes) {
         return None;
     }
     let mut body = Vec::new();
@@ -76,6 +76,7 @@ fn encode_pty(terminal: &[u8], dimensions: [u32; 4], modes: &[u8]) -> Option<Vec
     Some(body)
 }
 
+/// A client without TERM, such as `ssh -tt` started by cron, sends an empty terminal name.
 pub(crate) fn pty_event(body: &[u8]) -> Result<Option<Vec<u8>>> {
     let mut f = Fields(body);
     let terminal = f.string()?;
@@ -143,6 +144,9 @@ impl Request {
             None
         } else {
             let terminal = unsafe { CStr::from_ptr(r.terminal) }.to_bytes();
+            if terminal.is_empty() {
+                return Err(Error::Invalid);
+            }
             let modes = if r.modes_length == 0 {
                 &[][..]
             } else if r.modes.is_null() {
@@ -181,16 +185,21 @@ mod tests {
 
     #[test]
     fn server_pty_event_normalizes_only_empty_modes() {
-        let request = |modes: &[u8]| {
+        let named = |terminal: &[u8], modes: &[u8]| {
             let mut body = Vec::new();
-            string(&mut body, b"xterm");
+            string(&mut body, terminal);
             for value in [80, 24, 640, 480] {
                 number(&mut body, value);
             }
             string(&mut body, modes);
             body
         };
+        let request = |modes: &[u8]| named(b"xterm", modes);
         assert_eq!(pty_event(&request(&[])), Ok(Some(request(&[0]))));
+        assert_eq!(pty_event(&named(b"", &[])), Ok(Some(named(b"", &[0]))));
+        for terminal in [&b"two words"[..], b"x\0", b"\x1b[c", &[b'x'; 256]] {
+            assert_eq!(pty_event(&named(terminal, &[0])), Ok(None));
+        }
         for modes in [&[0][..], &[53, 0, 0, 0, 1, 0], &[161, 17, 18]] {
             let body = request(modes);
             assert_eq!(pty_event(&body), Ok(Some(body)));
@@ -225,6 +234,9 @@ mod tests {
             r.modes_length = 1;
             assert_eq!(session.add_session(&r, 1024), Err(Error::Invalid));
             r.modes_length = 0;
+            r.terminal = c"".as_ptr();
+            assert_eq!(session.add_session(&r, 1024), Err(Error::Invalid));
+            r.terminal = c"xterm".as_ptr();
             assert_eq!(session.set_sftp(), Err(Error::Invalid));
             for _ in 1..crate::multiplex::MAX_CHANNELS {
                 session.add_session(&r, 1024).unwrap();

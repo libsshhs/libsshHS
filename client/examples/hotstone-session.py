@@ -230,7 +230,7 @@ def main():
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         console = Console(sock, pty)
         request = Request(service=kind, argument=arg.encode() if arg is not None else None,
-                          terminal=os.environ.get("TERM", "xterm").encode() if pty else None,
+                          terminal=(os.environ.get("TERM") or "xterm").encode() if pty else None,
                           columns=console.size[0], rows=console.size[1])
         drive(args.library, args.user, host_key, key, [request], sock.recv, sock.sendall, console.event)
         return console.status

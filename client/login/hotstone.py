@@ -106,7 +106,7 @@ def run(args):
             command = getattr(args, "command", None)
             channel = Request(service=1 if command is None else 2,
                                           argument=command.encode() if command is not None else None,
-                                          terminal=os.environ.get("TERM", "xterm-256color").encode() if pty else None,
+                                          terminal=(os.environ.get("TERM") or "xterm-256color").encode() if pty else None,
                                           columns=console.size[0], rows=console.size[1])
             with raw_terminal(pty):
                 drive([channel], console.event)

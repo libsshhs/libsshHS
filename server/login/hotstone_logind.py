@@ -112,7 +112,10 @@ def channel_event(channels, kind, ident, data, account, env):
     elif kind == 33:
         child_env = env.copy()
         if ch.master is not None:
-            child_env.update(TERM=ch.term, SSH_TTY=os.ttyname(ch.slave))
+            child_env["SSH_TTY"] = os.ttyname(ch.slave)
+            child_env.pop("TERM", None)
+            if ch.term:  # Like OpenSSH, leave TERM unset for a client without one.
+                child_env["TERM"] = ch.term
         try:
             return bytes([ch.start(data[0], data[1:], account, child_env)])
         except (OSError, ValueError) as error:

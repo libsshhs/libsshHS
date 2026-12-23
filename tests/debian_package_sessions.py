@@ -94,7 +94,8 @@ def run(options):
              "-o", "HostKeyAlias=hs-debian", "-o", "UserKnownHostsFile=known_hosts", "-o", "GlobalKnownHostsFile=none",
              "hotstone@127.0.0.1"],
         ]
-        for client in clients:
+        no_term = {name: value for name, value in env.items() if name != "TERM"}
+        for client, peer_env in ((clients[0], env), (clients[1], env), (clients[1], no_term)):
             with sp.Popen([sys.executable, "-B", root / "usr/bin/hotstone-testserver", "--interactive", "--library",
                            libs / "libsshhs_server.so.1", "--host-key", "host", "--public-key", "user.pub",
                            "--listen", "127.0.0.1", "--port", port], cwd=work, env=env,
@@ -102,13 +103,13 @@ def run(options):
                 try:
                     assert server.stdout.readline().startswith(b"Host key SHA256:")
                     assert server.stdout.readline().startswith(b"Listening on 127.0.0.1")
-                    terminal(client, work, env)
+                    terminal(client, work, peer_env)
                     assert server.wait(timeout=8) == 0
                 finally:
                     if server.poll() is None:
                         server.terminate()
         print(f"Debian {debian} amd64 ({host}), {options.version}, seven packages: SDK client and OpenSSH "
-              "each passed shell input, resize 80x24 -> 101x37 and exit 0 on loopback.", flush=True)
+              "(with and without TERM) each passed shell input, resize 80x24 -> 101x37 and exit 0 on loopback.", flush=True)
 
 
 if __name__ == "__main__":

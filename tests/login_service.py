@@ -219,7 +219,11 @@ def test(work, owner, args):
                 result = command([*run_as, "ssh", *options, "-p", port, peer, "printf interop"])
                 check(result.stdout == b"interop", result)
                 command([*run_as, "sftp", *options, "-P", port, "-b", "-", peer], input=b"pwd\nquit\n")
-                print("LOGIN-05 PASS OpenSSH ssh and sftp against the packaged worker", flush=True)
+                bare = {name: value for name, value in env.items() if name != "TERM"}
+                result = command([*run_as, "ssh", *options, "-tt", "-p", port, peer,
+                                  "tty && ! env | grep ^TERM= && echo TERM-unset"], env=bare, stdin=sp.DEVNULL)
+                check(b"/dev/pts/" in result.stdout and b"TERM-unset" in result.stdout, result)
+                print("LOGIN-05 PASS OpenSSH ssh and sftp against the packaged worker, terminal without TERM", flush=True)
 
                 if args.windows:
                     windows = Path(shutil.which("python.exe") or "/mnt/c/Python314/python.exe")
