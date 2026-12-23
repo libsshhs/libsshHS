@@ -1,0 +1,150 @@
+# Test branch only. It checks the commit below and never publishes anything.
+name: Audit test
+on:
+  push:
+    branches: [ci-audit]
+permissions:
+  contents: read
+env:
+  SOURCE: 4daa6e711f501f63b1a42e9a050a29e0983392ba
+  RUST: 1.100.1
+  CARGO_TERM_COLOR: never
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out the source and the test scripts
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git clone -q -c core.autocrlf=false "https://github.com/$env:GITHUB_REPOSITORY" .
+          git checkout -q $env:SOURCE
+          & "$env:ProgramFiles\Git\usr\bin\sha256sum.exe" --strict --quiet -c SHA256SUMS
+          git archive -o "$env:RUNNER_TEMP\ci.zip" $env:GITHUB_SHA .github/ci
+          Expand-Archive "$env:RUNNER_TEMP\ci.zip" "$env:RUNNER_TEMP\ci"
+      - name: Load the MSVC environment
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | Where-Object {
+            $_ -match '^(PATH|INCLUDE|LIB|LIBPATH|VCToolsVersion|VCToolsInstallDir|VCINSTALLDIR|WindowsSdkDir|WindowsSDKVersion|UniversalCRTSdkDir|UCRTVersion)='
+          } | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Build OpenSSL 3.5.10 from the pinned release
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          choco install nasm jom -y --no-progress | Select-Object -Last 3
+          $env:PATH = "C:\Strawberry\perl\bin;$env:ProgramFiles\NASM;C:\ProgramData\chocolatey\bin;$env:PATH"
+          Set-Location $env:RUNNER_TEMP
+          curl.exe -sSfLo openssl.tar.gz https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
+          if ((Get-FileHash openssl.tar.gz).Hash -ne '809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03') { throw 'OpenSSL digest' }
+          & "$env:SystemRoot\System32\tar.exe" xf openssl.tar.gz
+          Set-Location openssl-3.5.10
+          perl Configure VC-WIN64A /FS --prefix=C:\ossl --openssldir=C:\ossl\ssl no-tests no-docs
+          jom /NOLOGO /S > build.log
+          nmake /NOLOGO /S install_sw > install.log
+          C:\ossl\bin\openssl.exe version
+      - name: Prepare Rust and Python
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install $env:RUST --profile minimal --component clippy --no-self-update
+          rustup default $env:RUST
+          python -m pip install -q asyncssh cryptography
+          "OPENSSL_DIR=C:\ossl" >> $env:GITHUB_ENV
+          "C:\ossl\bin" >> $env:GITHUB_PATH
+      - name: Clippy without warnings
+        run: cargo clippy -q --workspace --all-targets --locked -- -D warnings
+      - name: Rust tests
+        run: cargo test --workspace --locked
+      - name: Build the role SDKs with both DLLs
+        id: sdk
+        if: ${{ !cancelled() }}
+        run: |
+          # The image's Clang is older than its MSVC headers require. Use the MSVC sanitizer.
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'clang.exe')) }) -join ';'
+          python -B tools/m1_build.py --openssl-notice "$env:RUNNER_TEMP\openssl-3.5.10\LICENSE.txt"
+      - name: Check the DLL hardening
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
+        run: |
+          $missing = 0
+          foreach ($role in 'client', 'server') {
+            $dll = "$role\packages\m5\0.12.0-beta.4\windows-x64\bin\sshhs_$role.dll"
+            Get-FileHash $dll | Format-List Hash, Path
+            $text = (dumpbin /nologo /headers /loadconfig /imports $dll) -join "`n"
+            foreach ($mark in 'High Entropy Virtual Addresses', 'Dynamic base', 'NX compatible', 'Control Flow Guard', 'CF instrumented', 'CET Compatible') {
+              $ok = $text -match [regex]::Escape($mark); if (-not $ok) { $missing++ }
+              Write-Output "$role  $mark  $ok"
+            }
+            $text -split "`n" | Select-String -Pattern 'extended|CET' | Out-String
+            $info = (Get-Item $dll).VersionInfo
+            $info | Format-List CompanyName, FileDescription, FileVersion, ProductName, ProductVersion, OriginalFilename, LegalCopyright, IsPreRelease
+            if ($info.FileVersion -ne '0.12.0-beta.4' -or $info.OriginalFilename -ne "sshhs_$role.dll") { $missing++ }
+          }
+          exit $missing
+      - name: Interoperability tests with the new DLLs
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          curl.exe -sSfLo "$env:RUNNER_TEMP\ssh.zip" https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.0.0.0p2-Preview/OpenSSH-Win64.zip
+          if ((Get-FileHash "$env:RUNNER_TEMP\ssh.zip").Hash -ne '23f50f3458c4c5d0b12217c6a5ddfde0137210a30fa870e98b29827f7b43aba5') { throw 'OpenSSH digest' }
+          Expand-Archive "$env:RUNNER_TEMP\ssh.zip" $env:RUNNER_TEMP
+          & "$env:RUNNER_TEMP\ci\.github\ci\run_unprivileged.ps1"
+          exit $LASTEXITCODE
+
+  debian:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: debian:trixie
+      options: --init --sysctl net.ipv6.conf.all.disable_ipv6=0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install the build tools
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -qy git ca-certificates build-essential pkg-config libssl-dev clang clang-tidy cppcheck \
+            python3 python3-asyncssh python3-cryptography openssh-client openssh-server lintian man-db rustup file xz-utils procps iproute2 > /dev/null
+          mkdir -p /run/sshd
+          useradd -m tester
+          ssh -V
+      - name: Check out the source and the test scripts
+        run: |
+          install -d -o tester /work
+          cat > /tmp/checkout.sh <<EOF
+          set -e; umask 022
+          git clone -q https://github.com/$GITHUB_REPOSITORY /work/src
+          cd /work/src
+          git archive $GITHUB_SHA .github/ci | tar -x -C /work
+          git checkout -q $SOURCE
+          sha256sum --strict --quiet -c SHA256SUMS
+          rustup toolchain install $RUST --profile minimal --component clippy
+          rustup default $RUST
+          EOF
+          runuser -l tester -c 'bash /tmp/checkout.sh'
+      - name: Clippy without warnings
+        run: runuser -l tester -c 'cd /work/src && cargo clippy -q --workspace --all-targets --locked -- -D warnings'
+      - name: Rust tests
+        run: runuser -l tester -c 'cd /work/src && cargo test --workspace --locked'
+      - name: Build the role SDKs with native analysis
+        id: sdk
+        if: ${{ !cancelled() }}
+        run: runuser -l tester -c 'umask 022; cd /work/src && python3 -B tools/m1_build.py'
+      - name: Interoperability tests with OpenSSH from Debian 13
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
+        run: runuser -l tester -c 'umask 022; bash /work/.github/ci/linux_tests.sh /work/src'
+      - name: Tests of the hotstone-login setup
+        if: ${{ !cancelled() }}
+        run: runuser -l tester -c 'umask 022; cd /work/src/server/setup && python3 -B /work/.github/ci/setup_tests.py'
+      - name: Build, check and install the Debian packages
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
+        run: |
+          runuser -l tester -c 'umask 022; cd /work/src && python3 -B tools/debian_pakete.py --soname --output /work/debs'
+          runuser -l tester -c 'lintian --fail-on error --suppress-tags initial-upload-closes-no-bugs /work/debs/*.deb'
+          DEBIAN_FRONTEND=noninteractive apt-get install -qy /work/debs/*.deb
+          dpkg -l 'libsshhs*' 'hotstone*' | grep ^ii
+          man -w hotstone-testserver
+          runuser -l tester -c 'hotstone-testserver --help' | head -3
+
