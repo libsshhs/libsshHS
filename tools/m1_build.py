@@ -64,7 +64,7 @@ def main():
              f"--remap-path-prefix={cargo_home}=cargo",
              f"--remap-path-prefix={build}=build"]
     if WIN:
-        flags.extend(["-Ccontrol-flow-guard=yes", "-Clink-arg=/guard:cf",
+        flags.extend(["-Ccontrol-flow-guard=yes", "-Clink-arg=/guard:cf", "-Clink-arg=/CETCOMPAT",
                       "-Clink-arg=/PDBALTPATH:%_PDB%"])
         import ctypes
         crypto = ctypes.CDLL(str(prefix / "bin/libcrypto-3-x64.dll"), winmode=0x900)
