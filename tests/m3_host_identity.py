@@ -122,6 +122,11 @@ def main():
             print("P45: encrypted host key signed the OpenSSH handshake; wrong passphrase rejected")
         (work / "oversize").write_bytes(b"x" * 16385)
         (work / "oversize").chmod(0o600)
+        if os.name == "nt":  # Like a key from ssh-keygen: no access rules inherited from the folder.
+            sid = sp.check_output(["powershell.exe", "-NoProfile", "-Command",
+                                   "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value"], text=True).strip()
+            sp.run(["icacls", "oversize", "/inheritance:r", "/grant:r", f"*{sid}:F"],
+                   cwd=work, check=True, stdout=sp.DEVNULL)
         cases = {"absent": None, "encrypted": "unencrypted", "oversize": "16 KiB"}
         if os.name == "posix":
             (work / "replacement").chmod(0o644)
