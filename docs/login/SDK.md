@@ -1,6 +1,6 @@
 # Embedding libsshHS in your application
 
-The SDK includes the native SSH-2 **client and server** libraries for Linux x86-64 and Windows x64, version **0.12.0-beta.3**, ABI **1**. C and C++ applications can use either role or both through the public header, `include/libsshHS.h`. The native binaries are byte-for-byte copies of those in the four platform- and role-specific release SDKs. The bundle also includes a CMake package configuration and the Python binding in `python/libsshhs.py`.
+The SDK includes the native SSH-2 **client and server** libraries for Linux x86-64 and Windows x64, version **0.12.0-beta.4**, ABI **1**. C and C++ applications can use either role or both through the public header, `include/libsshHS.h`. The native binaries are byte-for-byte copies of those in the four platform- and role-specific release SDKs. The bundle also includes a CMake package configuration and the Python binding in `python/libsshhs.py`.
 
 ## Build with CMake
 

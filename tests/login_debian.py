@@ -39,7 +39,7 @@ def main(base, scratch, native):
         account = [*root, "/usr/sbin/runuser", "-u", user, "--"]
         inbox = top / "opt/login-qa"
         inbox.mkdir()
-        packages = [native / f"libsshhs-{role}1_0.12.0~beta.3-1_amd64.deb" for role in ("client", "server")]
+        packages = [native / f"libsshhs-{role}1_0.12.0~beta.4-1_amd64.deb" for role in ("client", "server")]
         packages.extend(PROJECT / "output/login" / f"hotstone-{program}_0.1.0~preview.1-3_amd64.deb"
                         for program in ("client", "login"))
         for package in packages:

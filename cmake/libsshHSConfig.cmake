@@ -1,5 +1,5 @@
 get_filename_component(_libsshhs_root "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
-set(libsshHS_VERSION "0.12.0-beta.3")
+set(libsshHS_VERSION "0.12.0-beta.4")
 set(libsshHS_ABI_VERSION 1)
 string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _libsshhs_arch)
 if(NOT _libsshhs_arch MATCHES "^(amd64|x86_64|x64)$" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8

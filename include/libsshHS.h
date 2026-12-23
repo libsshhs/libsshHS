@@ -5,7 +5,7 @@
 #include <stddef.h>
 
 /* Public literal for #ifdef, sizeof and adjacent string literals in C and C++. */
-#define LIBSSHHS_VERSION "0.12.0-beta.3" /* NOLINT(cppcoreguidelines-macro-usage) */
+#define LIBSSHHS_VERSION "0.12.0-beta.4" /* NOLINT(cppcoreguidelines-macro-usage) */
 #define LIBSSHHS_ABI_VERSION UINT32_C(1)
 
 #if defined(_WIN32)

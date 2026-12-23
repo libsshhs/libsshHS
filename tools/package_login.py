@@ -1,4 +1,4 @@
-"""Build the daily login applications against the existing beta.3 native packages."""
+"""Build the daily login applications against the native packages of the same release."""
 import hashlib
 import os
 import shutil
@@ -7,12 +7,12 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from debian_pakete import documents, manual, md5sums
+from debian_pakete import deb_version, documents, manual, md5sums
 
 ROOT = Path(__file__).resolve().parents[1]
 CLIENT = ROOT / "client" / "login"
 SERVER = ROOT / "server" / "login"
-REL = "0.12.0-beta.3"
+REL = "0.12.0-beta.4"
 APP = "0.1.0~preview.1-3"
 OUT = ROOT / "output" / "login"
 BINDING = ROOT / "bindings/python/libsshhs.py"
@@ -72,7 +72,7 @@ def deb(stage, server, output):
     extra = ", systemd" if server else ", python3-bcrypt"
     control.write_text(f"Package: {name}\nVersion: {APP}\nArchitecture: amd64\nSection: net\nPriority: optional\n"
                        "Maintainer: libsshHS contributors <info@libsshhs.org>\n"
-                       f"Depends: libsshhs-{role}1 (= 0.12.0~beta.3-1), python3 (>= 3.11), python3-cryptography{extra}\n"
+                       f"Depends: libsshhs-{role}1 (= {deb_version(REL)}), python3 (>= 3.11), python3-cryptography{extra}\n"
                        "Homepage: https://libsshhs.org/\n"
                        f"Description: HotStone SSH {'per-user login service' if server else 'shell and SFTP client'}\n"
                        + "\n".join(ABOUT[server]) + "\n", encoding="utf-8", newline="\n")
@@ -103,8 +103,8 @@ def windows(output):
             for name in sorted(role.namelist()):
                 if name.startswith("bin/") and name.endswith(".dll"):
                     add(name, role.read(name))
-                elif name.startswith("lizenzen/") and not name.endswith("/"):
-                    add("licenses/" + name.removeprefix("lizenzen/"), role.read(name))
+                elif name.startswith(("licenses/", "lizenzen/")) and not name.endswith("/"):
+                    add("licenses/" + name.split("/", 1)[1], role.read(name))
             add("LICENSE", role.read("LICENSE"))
         add("Anleitung.md", (ROOT / "docs/login/Anleitung.md").read_bytes())
         for name, digest in RUNTIME_FILES.items():

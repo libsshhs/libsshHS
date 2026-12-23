@@ -3,7 +3,7 @@ members = ["core", "client", "server"]
 resolver = "2"
 
 [workspace.package]
-version = "0.12.0-beta.3"
+version = "0.12.0-beta.4"
 edition = "2021"
 license = "BSD-3-Clause"
 publish = false

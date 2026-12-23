@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main(work, cmake_wheel=None):
     sdk = work / "Installed SDK"
-    with zipfile.ZipFile(ROOT / "output/sdk/libsshHS-0.12.0-beta.3-SDK-standalone.zip") as archive:
+    with zipfile.ZipFile(ROOT / "output/sdk/libsshHS-0.12.0-beta.4-SDK-standalone.zip") as archive:
         archive.extractall(sdk)
     for line in (sdk / "SHA256SUMS").read_text().splitlines():
         digest, name = line.split(maxsplit=1)

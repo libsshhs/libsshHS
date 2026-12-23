@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ROOT / "output" / "login"
-SDK = "0.12.0-beta.3"
+SDK = "0.12.0-beta.4"
 
 
 def command(args, *, check=True, **kwargs):

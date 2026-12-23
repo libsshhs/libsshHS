@@ -6,7 +6,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.12.0-beta.3"
+VERSION = "0.12.0-beta.4"
 ORIGINAL = ROOT / "output/sdk" / VERSION
 DEST = ROOT / "output/sdk" / f"libsshHS-{VERSION}-SDK-standalone.zip"
 
@@ -28,8 +28,8 @@ def build():
                 for name in source.namelist():
                     if name.startswith(("lib/", "bin/")) and name.endswith((".so", ".so.1", ".dll", ".lib")):
                         add(platform + "/" + name, source.read(name))
-                    elif name.startswith("lizenzen/") and not name.endswith("/"):
-                        add("licenses/" + name[9:], source.read(name))
+                    elif name.startswith(("licenses/", "lizenzen/")) and not name.endswith("/"):
+                        add("licenses/" + name.split("/", 1)[1], source.read(name))
                     elif name in ("include/libsshHS.h", "LICENSE"):
                         add(name, source.read(name))
     for target, path in (("lib/cmake/libsshHS/libsshHSConfig.cmake", "cmake/libsshHSConfig.cmake"),
