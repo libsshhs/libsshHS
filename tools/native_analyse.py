@@ -53,6 +53,8 @@ def main():
             if subprocess.run(command, cwd=ROOT, check=False).returncode:
                 ok = False
         command = [cppcheck, "--quiet", "--enable=warning,performance,portability", "--error-exitcode=1",
+                   # The normal level reports skipped branches as a finding since Debian 13's version.
+                   "--check-level=exhaustive",
                    "--template=gcc", "--platform=unix64", f"--language={language}", f"--std={standard}",
                    *defines, *(f"-I{p}" for p in headers), *files]
         if subprocess.run(command, cwd=ROOT, check=False).returncode:

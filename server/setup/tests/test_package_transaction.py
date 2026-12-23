@@ -302,7 +302,9 @@ class PackageRecoveryTests(unittest.TestCase):
             else:
                 raise AssertionError('Unexpected executable in isolated package test')
             options = {'capture_output': True, 'text': True, 'timeout': 15,
-                       'env': {**os.environ, 'LC_ALL': 'C'}}
+                       # dpkg looks up ldconfig, which ordinary Debian accounts lack in PATH.
+                       'env': {**os.environ, 'LC_ALL': 'C',
+                               'PATH': os.environ.get('PATH', os.defpath) + ':/usr/sbin:/sbin'}}
             options.update(kwargs)
             result = subprocess.run(command, **options)
             transcript.append((command, result.returncode, result.stdout, result.stderr))
