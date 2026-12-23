@@ -1,0 +1,22 @@
+# Test branch only. It checks the commit below and never publishes anything.
+name: Server and fuzzing test
+on:
+  push:
+    branches: [ci-server]
+permissions:
+  contents: read
+env:
+  SOURCE: 4daa6e711f501f63b1a42e9a050a29e0983392ba
+  RUST: 1.100.1
+jobs:
+  debian-vm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Prepare QEMU
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy qemu-system-x86 qemu-utils cloud-image-utils > /dev/null
+          git clone -q --branch ci-server --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/ci"
+      - name: Test on Debian 13 with systemd and PAM
+        run: bash "$RUNNER_TEMP/ci/.github/ci/vm.sh" "$RUNNER_TEMP/ci/.github/ci"
