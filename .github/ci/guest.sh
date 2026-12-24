@@ -64,16 +64,11 @@ left=$(find / -xdev \( -name 'libsshhs*' -o -name 'hotstone*' \) -not -path "$W/
 echo '== Per-user login service with the systemd socket =='
 check "tests/login_service.py" python3 -B $R/tests/login_service.py --account tester; grep -E '^LOGIN' /tmp/step.log
 
-echo '== hotstone-login setup =='
-must "native source" as "cd w/src/server/setup && base=17773e9dbcadc1fc9de4e284467bdc50c2fce2d6 && mkdir native && git -C ../.. archive \$base Cargo.toml Cargo.lock core server client include | tar -xf - -C native && cd native && patch -s -p1 < ../docs/native.patch && find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS"
-as "cp \$(find w/rel -name 'libsshhs-server1_*') w/src/server/setup/vendor/"
-if as "cd w/src/server/setup && python3 -B tools/build_native.py --output ~/w/native" > /tmp/native.log 2>&1; then
-  echo "INFO the native package rebuilds with the published library digest"
-else
-  tail -n 2 /tmp/native.log; echo "INFO the rebuilt native library differs from the published digest, continuing with the rebuilt one"
-  must "native package" as "cd w/src/server/setup && sed -i 's/if sha(so) != DSO_SHA or sha(test_client) != CLIENT_SHA:/if False:/' tools/build_native.py && python3 -B tools/build_native.py --output ~/w/native"
-fi
-must "installer bundle" as "cd w/src/server/setup && cp ~/w/native/*.deb vendor/ && old=778b6dbbff82fe2f34f8136260c6c2f672ed67b62d2510ce688e874b520936d1 && deb=9dc47559c0052c905ed6a51a45bb80537ef8f9650c5114b57730c74ddec7bbdb && new=\$(python3 -c 'import json,os;print(json.load(open(os.path.expanduser(\"~/w/native/native-build.json\")))[\"dso_sha256\"])') && newdeb=\$(sha256sum vendor/*hotstone.2-1_amd64.deb | cut -d' ' -f1) && sed -i \"s/\$old/\$new/; s/\$deb/\$newdeb/\" src/hotstone-login/installer.py tools/build.py PROVENANCE.json && mkdir -p vendor/rollback && echo 'Audit test bundle' | tee README.md > CHANGELOG.md && python3 -B tools/build.py --output ~/w/dist"
+echo '== hotstone-login: published Preview 12-4, upgrade to 12-5 =='
+P=hotstone-server-setup_0.1.0~preview
+must "published Preview 12-4" as "cd w && curl -sSfLo p.tgz 'https://docs.libsshhs.org/guides/hotstone/$P.12-4_debian13-amd64.tar.gz' && echo 'b2d8d9e7d3bbbdcdf74561201a7539bc5064cdda8659a68d98a433bf61fe0927  p.tgz' | sha256sum --strict -c - && tar xf p.tgz"
+must "Preview 12-5 from source" as "cd w/src/server/setup && python3 -B tools/import_release.py ~/w/p.tgz && python3 -B tools/build.py --output ~/w/dist"
+as "cd w/dist && echo 'b63bea9980c8050299de91249c75ccb47c14c348f5679655861af6bef324160f  $P.12-5_debian13-amd64.tar.gz' | sha256sum --strict -c -" && ok "12-5 archive matches the reference digest" || bad "12-5 archive matches the reference digest"
 as "mkdir -m 700 k; for n in user other; do ssh-keygen -q -t ed25519 -N '' -f k/\$n; done"
 install -d -m 700 -o alice -g alice /home/alice/.ssh; install -m 600 -o alice -g alice /home/tester/k/user.pub /home/alice/.ssh/hotstone_login.pub
 cat > /root/hs.toml <<T
@@ -91,15 +86,26 @@ terminal = "linux"
 language = "en"
 ssh_policy = "keep-active"
 T
-cp -r $W/dist/hotstone-server-setup_*_debian13-amd64 /root/bundle; chown -R root:root /root/bundle
-must "setup --apply" bash -c 'cd /root/bundle && sh ./install.sh --lang en --apply --config /root/hs.toml'
-dpkg-query -W hotstone-login libsshhs-server1; stat -c '%A %U %n' /run/hotstone-login-setup.lock
+cp -r $W/$P.12-4_debian13-amd64 /root/old; cp -r $W/dist/$P.12-5_debian13-amd64 /root/new; chown -R root:root /root/old /root/new
+version() { [ "$(dpkg-query -W -f '${Version}' hotstone-login)" = "0.1.0~preview.$1" ] && dpkg -V hotstone-login libsshhs-server1; }
+lock_open() { runuser -u tester -- flock -n /run/hotstone-login-setup.lock true 2>/dev/null; }
+must "setup of 12-4" bash -c 'cd /root/old && sh ./install.sh --lang en --apply --config /root/hs.toml'
+check "12-4 installed" version 12-4
 echo "[127.0.0.1]:2222 $(cut -d" " -f1,2 /etc/hotstone-login/host_ed25519.pub)" > /home/tester/k/known; chown tester /home/tester/k/known
-login_checks "after setup"
-runuser -u tester -- flock -n /run/hotstone-login-setup.lock true 2>/dev/null && bad "lock closed to other accounts" || ok "lock closed to other accounts"
+login_checks "12-4"
+stat -c '%A %U %n' /run/hotstone-login-setup.lock; lock_open && echo "INFO 12-4: another account can take the setup lock"
+hs user -n 'sleep 45; echo survived' > /tmp/long 2>&1 & long=$!
+sleep 2
+check "apt upgrade to 12-5" apt-get install -qy /root/new/hotstone-login_0.1.0~preview.12-5_amd64.deb; tail -n 4 /tmp/step.log
+check "12-5 installed and unchanged" version 12-5
+check "service active after the upgrade" systemctl is-active --quiet hotstone-login.service
+login_checks "after the apt upgrade"
+wait $long; grep -q survived /tmp/long && ok "open session survived the upgrade" || echo "INFO open session ended during the upgrade"
 check "setup --check" hotstone-login-setup --lang en --check
-check "second setup --apply keeps the settings" hotstone-login-setup --lang en --apply
-login_checks "after the second setup"
+check "installer --apply of 12-5 keeps the settings" bash -c 'cd /root/new && sh ./install.sh --lang en --apply'
+stat -c '%A %U %n' /run/hotstone-login-setup.lock; lock_open && bad "lock closed to other accounts" || ok "lock closed to other accounts"
+login_checks "after the 12-5 installer"
+as "env -u TERM timeout 40 ssh -tt -F none -p 2222 -i ~/k/user -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/k/known alice@127.0.0.1 tty" < /dev/null 2>&1 | grep -q /dev/pts/ && ok "terminal without TERM" || bad "terminal without TERM"
 systemd-analyze security --no-pager hotstone-login.service 2>/dev/null | tail -1
 journalctl -u 'hotstone-login*' --no-pager -p err -q | tail -5
 exit $failed

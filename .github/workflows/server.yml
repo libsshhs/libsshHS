@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  SOURCE: 4daa6e711f501f63b1a42e9a050a29e0983392ba
+  SOURCE: 38777db7161b3de33b339d9be309a18d6009e040
   RUST: 1.100.1
 jobs:
   debian-vm:
