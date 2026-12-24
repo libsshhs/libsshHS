@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Real native/parser/broker loopback checks without root, PAM or systemd claims."""
 import argparse
-from contextlib import contextmanager
 import json
 import hashlib
 import os
@@ -12,7 +11,6 @@ import subprocess as sp
 import sys
 import tempfile
 import threading
-import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src/hotstone-login'))
@@ -160,7 +158,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
     source.add_argument('--library', type=Path)
-    source.add_argument('--package', type=Path, default=ROOT / 'vendor/libsshhs-server1_0.12.0~beta.3+hotstone.2-1_amd64.deb')
+    source.add_argument('--package', type=Path, default=ROOT / 'vendor/libsshhs-server1_0.12.0~beta.3+hotstone.3-1_amd64.deb')
     parser.add_argument('--output', type=Path, default=ROOT / 'test-results/privsep-smoke.json')
     args = parser.parse_args()
     if args.library:

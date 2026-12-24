@@ -35,6 +35,8 @@ struct Binding {
 struct Relay {
     routed: bool,
     route_open: Option<(Vec<u8>, bool)>,
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    socks5: Option<Route>,
     agent: Option<&'static [u8]>,
     binding: Option<Binding>,
     opening: bool,
@@ -47,13 +49,25 @@ struct Relay {
 pub(crate) struct ClientAgent(Relay);
 
 impl Default for ClientAgent {
-    fn default() -> Self { Self(Relay { routed: true, ..Default::default() }) }
+    fn default() -> Self {
+        Self(Relay {
+            routed: true,
+            ..Default::default()
+        })
+    }
 }
 
 impl ClientAgent {
     pub(crate) async fn request(&self, wire: &mut Transport<'_>, peer: u32) -> Result<()> {
         let mut req = channel(98, peer);
-        string(&mut req, if wire.extensions.agent { b"agent-req" } else { b"auth-agent-req@openssh.com" });
+        string(
+            &mut req,
+            if wire.extensions.agent {
+                b"agent-req"
+            } else {
+                b"auth-agent-req@openssh.com"
+            },
+        );
         req.push(0);
         wire.send(&req).await
     }
@@ -76,8 +90,13 @@ impl ClientAgent {
                 let name = f.string()?;
                 let args = f.0;
                 let peer = f.number()?;
-                let expected = if wire.extensions.agent { b"agent-connect".as_slice() } else { b"auth-agent@openssh.com" };
-                if session_peers.is_empty() || name != expected
+                let expected = if wire.extensions.agent {
+                    b"agent-connect".as_slice()
+                } else {
+                    b"auth-agent@openssh.com"
+                };
+                if session_peers.is_empty()
+                    || name != expected
                     || self.0.stream.is_some()
                     || session_peers.contains(&peer)
                 {
@@ -118,25 +137,53 @@ impl ClientAgent {
 pub(super) struct ServerAgent(Relay);
 
 impl ServerAgent {
-    pub(super) fn new() -> Self { Self(Relay { routed: true, ..Default::default() }) }
-    pub(super) fn active(&self) -> bool { self.0.agent.is_some() }
-    pub(super) fn peer_in_use(&self, peer: u32) -> bool { self.0.stream.as_ref().is_some_and(|s| s.peer == peer) }
-    pub(super) async fn poll(&mut self, wire: &mut Transport<'_>) -> Result<Option<Vec<u8>>> { self.0.poll(wire).await }
+    pub(super) fn new() -> Self {
+        Self(Relay {
+            routed: true,
+            ..Default::default()
+        })
+    }
+    pub(super) fn active(&self) -> bool {
+        self.0.agent.is_some()
+    }
+    pub(super) fn peer_in_use(&self, peer: u32) -> bool {
+        self.0.stream.as_ref().is_some_and(|s| s.peer == peer)
+    }
+    pub(super) async fn poll(&mut self, wire: &mut Transport<'_>) -> Result<Option<Vec<u8>>> {
+        self.0.poll(wire).await
+    }
     pub(super) async fn permit(&mut self, wire: &mut Transport<'_>, id: u32, name: &[u8]) -> bool {
-        let channel = if name == b"agent-req" { b"agent-connect".as_slice() } else { b"auth-agent@openssh.com" };
-        if self.0.agent.is_some_and(|prior| prior != channel) { return false; }
-        if wire.port.channel(Kind::AgentPermit, id, name.to_vec(), 1).await != [1] { return false; }
+        let channel = if name == b"agent-req" {
+            b"agent-connect".as_slice()
+        } else {
+            b"auth-agent@openssh.com"
+        };
+        if self.0.agent.is_some_and(|prior| prior != channel) {
+            return false;
+        }
+        if wire
+            .port
+            .channel(Kind::AgentPermit, id, name.to_vec(), 1)
+            .await
+            != [1]
+        {
+            return false;
+        }
         self.0.agent = Some(channel);
         true
     }
     pub(super) async fn dispatch(&mut self, wire: &mut Transport<'_>, msg: Vec<u8>) -> Result<()> {
-        self.0.message(wire,msg).await
+        self.0.message(wire, msg).await
     }
 }
 
 impl Relay {
     fn local(&self) -> u32 {
-        if self.routed { u32::MAX } else { u32::from(self.agent.is_some()) }
+        if self.routed {
+            u32::MAX
+        } else {
+            u32::from(self.agent.is_some())
+        }
     }
 
     async fn global(
@@ -233,10 +280,15 @@ impl Relay {
                     packet.clone()
                 } else {
                     let mut packet = tagged(90, self.agent.unwrap_or(b"forwarded-tcpip"));
-                    for n in [self.local(), WINDOW, PACKET] { number(&mut packet, n); }
+                    for n in [self.local(), WINDOW, PACKET] {
+                        number(&mut packet, n);
+                    }
                     packet
                 };
-                let tcp_origin = self.route_open.as_ref().map_or(self.agent.is_none(), |(_, tcp)| *tcp);
+                let tcp_origin = self
+                    .route_open
+                    .as_ref()
+                    .map_or(self.agent.is_none(), |(_, tcp)| *tcp);
                 if tcp_origin {
                     let origin = f.string()?;
                     let port = f.number()?;
@@ -252,6 +304,28 @@ impl Relay {
                         let binding = self.binding.as_ref().ok_or(Error::Invalid)?;
                         string(&mut open, &binding.name);
                         number(&mut open, binding.port);
+                    }
+                    #[cfg(all(windows, feature = "windows-client-auth"))]
+                    if let Some(route) = &self.socks5 {
+                        f.end()?;
+                        let ip = std::str::from_utf8(origin)
+                            .ok()
+                            .and_then(|s| s.parse::<IpAddr>().ok());
+                        if !route.accepting() || !ip.is_some_and(|ip| ip.is_loopback()) {
+                            self.finish(wire).await;
+                            return Ok(None);
+                        }
+                        let Some(endpoint) = crate::windows_socks::negotiate(&wire.port).await
+                        else {
+                            self.finish(wire).await;
+                            return Ok(None);
+                        };
+                        if !route.accepting() {
+                            crate::windows_socks::result(&wire.port, 2).await;
+                            self.finish(wire).await;
+                            return Ok(None);
+                        }
+                        open.extend(endpoint);
                     }
                     string(&mut open, origin);
                     number(&mut open, port);
@@ -307,10 +381,19 @@ impl Relay {
                 return Err(Error::Protocol);
             }
             if kind == 92 {
-                f.number()?;
+                let _reason = f.number()?;
                 f.string()?;
                 f.string()?;
                 f.end()?;
+                #[cfg(all(windows, feature = "windows-client-auth"))]
+                if self.socks5.is_some() {
+                    let code = match _reason {
+                        1 => 2,
+                        2 => 5,
+                        _ => 1,
+                    };
+                    crate::windows_socks::result(&wire.port, code).await;
+                }
                 self.finish(wire).await;
                 return Ok(());
             }
@@ -318,6 +401,11 @@ impl Relay {
                 return Err(Error::Protocol);
             }
             let mut stream = Stream::new(&mut f)?;
+            #[cfg(all(windows, feature = "windows-client-auth"))]
+            if self.socks5.is_some() {
+                f.end()?;
+                crate::windows_socks::result(&wire.port, 0).await;
+            }
             stream.local = local;
             self.stream = Some(stream);
             self.opening = false;

@@ -2,7 +2,6 @@
 
 import hashlib
 import errno
-import os
 from pathlib import Path
 import stat
 import subprocess

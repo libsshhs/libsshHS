@@ -14,8 +14,8 @@ import setup_guidance
 WINDOWS = Path(__file__).with_name("windows")
 # Set in the installer, independently of any text from the clipboard or copy
 # page. A changed adapter must be reviewed and pinned again before export.
-SESSION_SHA256 = "9FBE61A233005C2EC42B54D316428F393840FDD1E4A2BEF6CE293BA72756F18A"
-SESSION_FILE = "windows-session-11-3.txt"
+SESSION_SHA256 = "301BFFB1E29BC99849A7CDC681DFAF2DD1303427DA75B050335D801860F91954"
+SESSION_FILE = "windows-session-12-2.txt"
 SESSION_URL = "https://docs.libsshhs.org/guides/hotstone/" + SESSION_FILE
 
 # Both copy screens must leave all 20 verifier lines selectable on an 80x24 terminal.
@@ -35,32 +35,42 @@ def session_source():
     return text
 
 
-def verifier(offline=False):
-    """Single paste. Only the exact bytes pinned here can become a session module."""
-    source = r"""Write-Host 'Wait for [OK]...';Add-Type -AssemblyName System.Net.Http
-$h=[Net.Http.HttpClientHandler]::new();$h.AllowAutoRedirect=$false
-$x=[Net.Http.HttpClient]::new($h);$x.MaxResponseContentBufferSize=65536
-$x.Timeout=[timespan]::FromSeconds(25)
-$u='@URL@'
-try{$b=$x.GetByteArrayAsync($u).GetAwaiter().GetResult()}finally{$x.Dispose()}"""
+def verifier(offline=False, *, standalone=False):
+    """A trusted installer pins the bytes. LOAD is always a separate decision."""
     if offline:
+        status = "Offline mode. Select the Windows helper on this PC."
+        failure = "Cannot read file"
         source = rf"""$p=(Read-Host '[B | PC] Full path to {SESSION_FILE}').Trim('"')
 $b=[IO.File]::ReadAllBytes($p)"""
-    return r"""& {
+    else:
+        status = "Downloading helper and checking SHA-256. Please wait."
+        failure = "Download failed"
+        source = r"""Add-Type -AssemblyName System.Net.Http;$h=[Net.Http.HttpClientHandler]::new()
+$h.AllowAutoRedirect=$false;$x=[Net.Http.HttpClient]::new($h)
+$x.Timeout='00:00:25';$x.MaxResponseContentBufferSize=65536
+$u='@URL@'
+try{$b=$x.GetByteArrayAsync($u).GetAwaiter().GetResult()}finally{$x.Dispose()}"""
+    retry = "Check your PC and retry." if standalone else "In A type R then Enter."
+    ready = ("[B | PC] Stay in PowerShell for the next command." if standalone
+             else "[A | Setup] Type READY and press Enter.")
+    return r"""& { Write-Host '[B] @STATUS@'
 $pin='@DIGEST@'
-try{$ErrorActionPreference='Stop';$why='Cannot read file'
+try{$ErrorActionPreference='Stop';$why='@FAILURE@'
 @SOURCE@
-$f=Get-FileHash -Algorithm SHA256 -InputStream ([IO.MemoryStream]::new($b))
-if($f.Hash -cne $pin){$why='Wrong SHA-256';throw $why}
+$a=[Security.Cryptography.SHA256]::Create();try{$f=$a.ComputeHash($b)
+}finally{$a.Dispose()};$why='Wrong SHA-256'
+if([BitConverter]::ToString($f).Replace('-','') -cne $pin){throw $why}
 $s=[Text.Encoding]::ASCII.GetString($b);$why='Load failed';Write-Host ''
 do{$c=Read-Host '[OK] Text verified. [B] LOAD to run, V to view, Enter stops'
 if($c -ceq 'V'){$s.Split([char]10) | Out-Host -Paging}}while($c -ceq 'V')
-if($c -cne 'LOAD'){Write-Host 'Cancelled. In A type R then Enter.';return}
+if($c -cne 'LOAD'){Write-Host 'Cancelled. @RETRY@';return}
 $m=New-Module -Name HotStone -ScriptBlock ([scriptblock]::Create($s))
 Import-Module -Global -ModuleInfo $m -Force
-Write-Host '';Write-Host '[READY] [A | Setup] Type READY and press Enter.'
-}catch{Write-Host "[STOP] $why. In A type R and press Enter."}
-}""".replace("@SOURCE@", source).replace("@DIGEST@", SESSION_SHA256).replace("@URL@", SESSION_URL)
+Write-Host '[READY] @READY@'
+}catch{Write-Host "[STOP] $why. @RETRY@"}
+}""".replace("@SOURCE@", source).replace("@DIGEST@", SESSION_SHA256).replace(
+        "@URL@", SESSION_URL).replace("@STATUS@", status).replace("@FAILURE@", failure).replace(
+        "@READY@", ready).replace("@RETRY@", retry)
 
 
 def connection_data(settings, pins):
@@ -102,60 +112,64 @@ def connection_block(settings, pins):
 
 
 def prepare_session(ui, step=4):
-    """Keep A stationary while the PC downloads, verifies and waits for consent."""
+    """Use HTTPS by default. Only an explicit O requests a local file."""
     nav = dict(allow_back=step == 4, allow_restart=step == 4)
-    ui.page(step, "Open PowerShell on your PC    /    Keep Window A open", [
+    ui.page(step, "Set up PowerShell on your PC    /    Keep Window A open", [
         "Window A    This terminal or tab running setup on the server.",
-        "Window B    Windows PowerShell on your PC. It checks your login key.",
-        "1. Press Windows + R. Type only the command after the label. Press Enter.",
-        "", "[PC | Run]  powershell -NoProfile",
+        "Window B    Windows PowerShell on your PC.",
+        "1. On your PC press Windows + R. Type the command below and press Enter.",
+        "", "[PC | Run]  powershell -NoProfile", "",
+        "2. Wait for the PS prompt in B. Return to A and press Enter.",
+        "   In A select from & { through the final } on its own line.",
+        "   Use the selection or choose Copy from the menu. Avoid Ctrl+C in A.",
         "",
-        "2. Wait for a PS prompt in B. In A press Enter to show one block.",
-        "3. In A select from & { through the final } on its own line.",
-        "   Some terminals copy on selection. Otherwise choose Copy in the menu.",
-        "   Avoid Ctrl+C in A. It can interrupt setup.",
+        "3. In B paste once and press Enter. Wait for [OK] Text verified.",
+        "   B downloads the helper from docs.libsshhs.org and checks SHA-256.",
+        "   You do not need a file on your PC.",
+        "4. In B type LOAD and press Enter only if you trust this setup.",
+        "   Wait for [READY]. Return to A. Type READY and press Enter.",
         "",
-        "4. At the PS prompt in B use Paste and press Enter. Wait for [OK].",
-        "   B downloads and checks the tools from docs.libsshhs.org over HTTPS.",
-        "   Type LOAD only if you trust the installer and server connection.",
-        "",
-        "No internet on your PC? Type O here and press Enter for a local file.",
+        "Offline only: type O in A and press Enter to use a file instead.",
     ])
     offline = ui.ask("Enter to show the block", max_length=1, **nav).strip().upper() == "O"
     while True:
         if offline:
-            ui.page(step, "Use a local file in Window B", [
-                "1. On the PC, locate the extracted Preview 11-3 installer folder.",
-                f"   Open client, then windows. Locate {SESSION_FILE}.",
-                "2. Press Enter in A. Copy the entire block and paste it once in B.",
-                "3. When B asks for the path, type the full local path to the text file.",
-                "   Press Enter. Wait for [OK]. The same SHA-256 check applies.",
-                "4. In B type LOAD and press Enter. Wait for [READY] before returning.",
+            ui.page(step, "Offline only    /    Use a file already on your PC", [
+                "1. On a PC with internet access, save this file without editing it.",
+                "", SESSION_URL, "",
+                "   Or use the copy in client/windows in this installer archive.",
+                "   Transfer it to the Windows PC and locate it in File Explorer.",
+                "2. In A press Enter. Copy the entire block. In B paste and press Enter.",
+                "3. When B asks for Full path, select the file in Windows Explorer.",
+                "   Use Copy as path. Return to B. Paste and press Enter.",
+                "   Wait for [OK] Text verified. The same SHA-256 check applies.",
+                "4. In B type LOAD and press Enter. Wait for [READY].",
+                "   Return to A. Type READY and press Enter.",
             ])
             ui.ask("Enter for the offline block", **nav)
-        answer = ui.copy_panel(verifier(offline),
-            _COPY_TITLE,
-            ("2. [B | PowerShell]  Paste, Enter. Path, Enter. At [OK] type LOAD, Enter."
-             if offline else
-             "2. [B | PowerShell]  Paste, Enter. At [OK] type LOAD, Enter. WAIT for [READY]") +
-            "\n3. [A | Setup]  After [READY] type READY or R for help. Press Enter >",
+        action = ("2. [B | PowerShell] Paste, Enter. Path, Enter. At [OK] type LOAD, Enter."
+                  if offline else
+                  "2. [B | PowerShell] Paste, Enter. At [OK] type LOAD, Enter. WAIT for [READY]")
+        answer = ui.copy_panel(verifier(offline=offline), _COPY_TITLE,
+            action + "\n3. [A | Setup]  After [READY] type READY or R for help. Press Enter >",
             allow_back=step == 4, answers=("READY", "R"))
         if answer == "READY":
             return
         ui.page(step, "Retry without losing your server settings", [
-            "1. Keep Window A open. Check the message in PowerShell (B).",
-            "   [READY] means the checks are available. Type READY in A and press Enter.",
-            "   >> means PowerShell is still waiting for the end of the block.",
-            "   If stuck, press Ctrl+C in PowerShell (B) only. Wait for the PS prompt.",
-            "   Cannot read file? Check your PC internet connection or use O below.",
+            "1. Keep A open. Check the last message in B.",
+            "   [READY] means success. Type READY in A and press Enter.",
+            "   >> means PowerShell is waiting for the end of the block.",
+            "   If stuck, press Ctrl+C in B only. Wait for the PS prompt.",
+            "   Download failed? Check internet access to docs.libsshhs.org on the PC.",
+            "   Cannot read file? Check the path on your PC if you chose offline.",
             "   Wrong SHA-256? Stop. Verify the installer and source independently.",
             "   Load failed? Check Windows OpenSSH Client and PowerShell.",
             "   Leave your PowerShell security settings unchanged.",
             "",
-            "2. In A press Enter to show the download block again.",
-            "   Select the whole block. Use Copy if your terminal requires it.",
-            "   Switch to B. At the PS prompt use Paste once and press Enter.",
-            "   For the local file option type O and press Enter in A.",
+            "2. In A press Enter to retry the automatic download.",
+            "   For the offline file only, type O and press Enter instead.",
+            "3. In A copy the entire block. In B paste once and press Enter.",
+            "   Wait for [OK]. Type LOAD and press Enter. Wait for [READY].",
         ])
         reply = ui.ask("Enter to retry", max_length=5, **nav).strip().upper()
         if reply == "READY":
@@ -163,7 +177,77 @@ def prepare_session(ui, step=4):
         offline = reply == "O"
 
 
+def fido_key_page(ui, mode):
+    create = mode == "new-sk"
+    keep = mode == "keep-sk"
+    command = "New-HotStoneKey -Fido2" if create else "Use-HotStoneKey -Fido2"
+    lines = [
+        "1. Keep A open. Plug the USB key into your Windows PC.",
+        "   In PowerShell B at PS C:\\...> type the command below and press Enter.",
+        "", "[B | PowerShell]  " + command, "",
+    ]
+    if create:
+        lines += [
+            "2. In B enter the FIDO2 PIN only at the local security prompt.",
+            "   Touch the USB key when it flashes. If unsure of the PIN, cancel.",
+            "   At Enter passphrase, type a separate strong file passphrase in B.",
+            "   Press Enter. Repeat when asked, including the final file check.",
+        ]
+    else:
+        lines += [
+            "2. In B press Enter for .ssh\\hotstone-fido2 or type the full path",
+            "   without .pub and press Enter. Enter the file passphrase if asked.",
+            "   In Step 7 you will use the FIDO2 PIN and touch the USB key.",
+        ]
+    lines += ["", "3. WAIT in B for 'Login key fingerprint'. Never paste your PIN into A."]
+    if keep:
+        lines += ["4. Return to Window A. Press Enter to compare fingerprints."]
+    else:
+        lines += [
+            "   Wait for 'Public key copied to clipboard.' If copying failed,",
+            "   copy the whole line starting with sk-ssh-ed25519@openssh.com.",
+            "4. In A choose Paste once. Wait for **** in the hidden field. Press Enter.",
+            "   Lost B? Type R in A and press Enter. To copy again run this in B.",
+            "", "[B | PowerShell]  Copy-HotStonePublicKey",
+        ]
+    ui.page(4, "FIDO2    /    Work in PowerShell B first", lines)
+    if keep:
+        ui.ask("Enter to compare")
+        return ""
+    return ui.ask("Public sk-ssh-ed25519 line", secret=True, max_length=16384,
+                  help_text="1. In B run Copy-HotStonePublicKey and press Enter.\n"
+                            "2. In A paste only the public key line and press Enter.").strip()
+
+
+def retry_fido_paste(ui, text):
+    # Never echo the pasted value, even if a private key was copied by mistake.
+    if not text:
+        reason = "The field was empty. Nothing was pasted."
+    elif text.startswith(("256 SHA256:", "SHA256:")):
+        reason = "That was a fingerprint. Use the public key line."
+    elif text.startswith("ssh-ed25519 "):
+        reason = "This is a file key. The selected method requires a FIDO2 key."
+    elif text.startswith("sk-ssh-ed25519@openssh.com "):
+        reason = "Incomplete key or wrong application. Use the HotStone FIDO2 key."
+    else:
+        reason = "The input was not a complete HotStone FIDO2 public key."
+    ui.page(4, "Paste the public key again    /    Keep the same USB key", [
+        "[STOP] " + reason, "",
+        "1. In B at the PS prompt, type this command and press Enter.",
+        "", "[B | PowerShell]  Copy-HotStonePublicKey", "",
+        "2. Wait for 'Public key copied to clipboard.' Leave the selection alone.",
+        "   The public key starts with sk-ssh-ed25519@openssh.com.",
+        "3. In A use Paste from the terminal menu once. Wait for ****.",
+        "   Press Enter. Compare the entire fingerprint with B before confirming.",
+        "",
+        "Lost B? Type R in A and press Enter. To change method type M, then Enter.",
+    ])
+    return ui.ask("Public sk-ssh-ed25519 line", secret=True, max_length=16384).strip()
+
+
 def key_page(ui, mode):
+    if mode in ("new-sk", "existing-sk", "keep-sk"):
+        return fido_key_page(ui, mode)
     create = mode == "1"
     lines = [
         "1. In B at PS C:\\...> type only the command after the label. Press Enter.",
@@ -229,7 +313,11 @@ def login_page(ui, settings, pins, takeover):
             "",
             "3. Switch to B. Use Paste and press Enter once. Wait for the question.",
             "   Check the user, address, port and server fingerprint shown in A.",
-            "   If they match, type Y in B and press Enter. Unlock your key if asked.",
+            ("   If they match, type Y in B and press Enter. Unlock the local file."
+             if getattr(settings, "require_fido2", False) else
+             "   If they match, type Y in B and press Enter. Unlock your key if asked."),
+            *(["   In B enter the FIDO2 PIN when prompted. Touch the flashing USB key."]
+              if getattr(settings, "require_fido2", False) else []),
             "   A changed fingerprint means STOP. Check with the server owner.",
             "",
             "4. After the banner, B is now Linux. Finish the checks before Step 8.",
@@ -243,7 +331,7 @@ def login_page(ui, settings, pins, takeover):
         prepare_session(ui, 7)
         ui.page(7, "Reopen your existing key", [
             "1. In the new PowerShell window (B), type this and press Enter.",
-            "", "[B | PowerShell]  Use-HotStoneKey", "",
+            "", "[B | PowerShell]  Use-HotStoneKey" + (" -Fido2" if getattr(settings, "require_fido2", False) else ""), "",
             "2. Choose your existing key. Wait for 'Login key fingerprint'.",
             "3. Return to Window A. Press Enter to repeat the connection test.",
         ])
@@ -253,7 +341,9 @@ def login_page(ui, settings, pins, takeover):
         "2. [B | PowerShell]  Paste, then Enter. Compare SERVER and these details.",
         f"   Login   {settings.user}    TCP {settings.port}",
         "   Server key    " + pins["host"],
-        "3. If all match, type Y and press Enter. Unlock your key. WAIT for Linux.",
+        ("3. Match? In B type Y, Enter. Unlock file. FIDO2 PIN and touch. WAIT."
+         if getattr(settings, "require_fido2", False) else
+         "3. If all match, type Y and press Enter. Unlock your key. WAIT for Linux."),
         "4. At the Linux $ prompt in B, run each command. Press Enter after each.",
         "[B | Linux]  id -un",
     ]

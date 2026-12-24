@@ -1,4 +1,6 @@
-use crate::certificate::{verify_certificate, Principal, ED25519_CERT, PERMIT_PTY, PORT_FORWARDING};
+use crate::certificate::{
+    verify_certificate, Principal, ED25519_CERT, PERMIT_PTY, PORT_FORWARDING,
+};
 use crate::profile::HOST;
 use crate::session::{Error, Kind, Port, Result, Settings};
 use crate::transport::{verify, Transport};
@@ -81,12 +83,22 @@ async fn drive(wire: &mut Transport<'_>, cfg: &Settings, server: bool) -> Result
         let services = server_auth(wire, cfg, &id).await?;
         wire.authenticated_port_forwarding = Some(services.port_forwarding);
         if let Some(route) = &cfg.route {
-            let allowed = !services.forced_command && (cfg.user_ca.is_none() || services.port_forwarding);
-            return crate::forwarding::routed(wire, route, true, allowed, cfg.channels.as_ref(),
-                services.forced_command.then_some(cfg.command.as_slice()), cfg.user_ca.is_none() || services.pty).await;
+            let allowed =
+                !services.forced_command && (cfg.user_ca.is_none() || services.port_forwarding);
+            return crate::forwarding::routed(
+                wire,
+                route,
+                true,
+                allowed,
+                cfg.channels.as_ref(),
+                services.forced_command.then_some(cfg.command.as_slice()),
+                cfg.user_ca.is_none() || services.pty,
+            )
+            .await;
         }
         if let Some(forward) = cfg.remote_forward {
-            let allowed = !services.forced_command && (cfg.user_ca.is_none() || services.port_forwarding);
+            let allowed =
+                !services.forced_command && (cfg.user_ca.is_none() || services.port_forwarding);
             return crate::forwarding::server(wire, forward, allowed).await;
         }
         if cfg.sftp {
@@ -187,11 +199,34 @@ pub(crate) async fn application_message(
         _ => Ok(Some(msg)),
     }
 }
+// RFC 4252 section 5.4 allows multiple banners during user authentication.
+pub(crate) async fn next_auth_reply(wire: &mut Transport<'_>) -> Result<Vec<u8>> {
+    loop {
+        let msg = next(wire).await?;
+        if msg[0] != 53 {
+            return Ok(msg);
+        }
+        let mut fields = Fields(&msg[1..]);
+        let message = fields.string()?;
+        fields.string()?; // Language tag.
+        fields.end()?;
+        wire.port.append_auth_banner(message);
+    }
+}
+
 async fn client_auth(wire: &mut Transport<'_>, cfg: &Settings, id: &[u8]) -> Result<()> {
     wire.send(&tagged(5, b"ssh-userauth")).await?;
     let msg = next(wire).await?;
     if msg != tagged(6, b"ssh-userauth") {
         return Err(Error::Protocol);
+    }
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    if cfg.client_auth != crate::windows_auth::Method::PublicKey {
+        return crate::windows_auth::authenticate(wire, &cfg.user, cfg.client_auth).await;
+    }
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    if let Some(login) = cfg.win_keys.take_login() {
+        return login.authenticate(wire, &cfg.user, id).await;
     }
     let mut auth = tagged(50, &cfg.user);
     string(&mut auth, SERVICE);
@@ -212,20 +247,16 @@ async fn client_auth(wire: &mut Transport<'_>, cfg: &Settings, id: &[u8]) -> Res
         string(&mut probe, algorithm);
         string(&mut probe, &public);
         wire.send(&probe).await?;
-        loop {
-            let msg = next(wire).await?;
-            let mut fields = Fields(&msg);
-            match fields.byte()? {
-                60 => {
-                    fields.expect(algorithm)?;
-                    fields.expect(&public)?;
-                    fields.end()?;
-                    break;
-                }
-                51 => return Err(Error::Auth),
-                53 => continue,
-                _ => return Err(Error::Protocol),
+        let msg = next_auth_reply(wire).await?;
+        let mut fields = Fields(&msg);
+        match fields.byte()? {
+            60 => {
+                fields.expect(algorithm)?;
+                fields.expect(&public)?;
+                fields.end()?;
             }
+            51 => return Err(Error::Auth),
+            _ => return Err(Error::Protocol),
         }
     }
     auth.push(1);
@@ -250,14 +281,11 @@ async fn client_auth(wire: &mut Transport<'_>, cfg: &Settings, id: &[u8]) -> Res
     };
     string(&mut auth, &signature);
     wire.send(&auth).await?;
-    loop {
-        let msg = next(wire).await?;
-        match msg[0] {
-            52 if msg.len() == 1 => return Ok(()),
-            51 => return Err(Error::Auth),
-            53 => continue,
-            _ => return Err(Error::Protocol),
-        }
+    let msg = next_auth_reply(wire).await?;
+    match msg[0] {
+        52 if msg.len() == 1 => Ok(()),
+        51 => Err(Error::Auth),
+        _ => Err(Error::Protocol),
     }
 }
 
@@ -333,7 +361,13 @@ fn matches_account(name: &[u8], configured: &[u8; 256]) -> bool {
     openssl::memcmp::eq(&account_id(name).unwrap_or([0; 256]), configured)
 }
 
-fn signed_key_allowed(key: &[u8], session: &[u8], request: &[u8], signature: &[u8], account_ok: bool) -> bool {
+fn signed_key_allowed(
+    key: &[u8],
+    session: &[u8],
+    request: &[u8],
+    signature: &[u8],
+    account_ok: bool,
+) -> bool {
     user_proof_matches(key, session, request, signature).unwrap_or(false) & account_ok
 }
 
@@ -366,8 +400,9 @@ async fn server_auth(
             // Select by registered public key even on an unsigned probe. Check the
             // account name and notify the application only with signed authentication.
             let extra = if !cfg.accounts.is_empty() && algorithm == HOST {
-                crate::identity::public_key(blob).ok().and_then(|key|
-                    cfg.accounts.iter().find(|entry| entry.key == key))
+                crate::identity::public_key(blob)
+                    .ok()
+                    .and_then(|key| cfg.accounts.iter().find(|entry| entry.key == key))
             } else {
                 None
             };
@@ -401,8 +436,13 @@ async fn server_auth(
                         && (cfg.user_ca.is_none()
                             || wire.port.ask(Kind::UserCertificate, blob.to_vec(), 1).await == [1])
                 };
-                if approved && (cfg.accounts.is_empty()
-                    || wire.port.ask(Kind::AuthenticatedAccount, username.to_vec(), 1).await == [1])
+                if approved
+                    && (cfg.accounts.is_empty()
+                        || wire
+                            .port
+                            .ask(Kind::AuthenticatedAccount, username.to_vec(), 1)
+                            .await
+                            == [1])
                 {
                     wire.send(&[52]).await?;
                     return Ok(services);
@@ -582,13 +622,20 @@ async fn server_channel(
                 let want = f.byte()? != 0;
                 if matches!(name, b"agent-req" | b"auth-agent-req@openssh.com") {
                     f.end()?;
-                    let accepted = agent_allowed && agent.is_none()
+                    let accepted = agent_allowed
+                        && agent.is_none()
                         && wire.port.ask(Kind::AgentPermit, Vec::new(), 1).await == [1];
                     if accepted {
-                        agent = Some(if name == b"agent-req" { b"agent-connect".as_slice() }
-                                     else { b"auth-agent@openssh.com".as_slice() });
+                        agent = Some(if name == b"agent-req" {
+                            b"agent-connect".as_slice()
+                        } else {
+                            b"auth-agent@openssh.com".as_slice()
+                        });
                     }
-                    if want { wire.send(&channel(if accepted {99} else {100}, peer)).await?; }
+                    if want {
+                        wire.send(&channel(if accepted { 99 } else { 100 }, peer))
+                            .await?;
+                    }
                     continue;
                 }
                 let allowed = if name == b"exec" {
@@ -718,7 +765,13 @@ mod tests {
     fn account_comparison_covers_the_entire_configured_width() {
         let account = account_id(b"test").unwrap();
         assert_eq!(account.len(), 256);
-        for candidate in [b"tes".as_slice(), b"test\0", b"tent", &[b'x'; 255], &[b'x'; 256]] {
+        for candidate in [
+            b"tes".as_slice(),
+            b"test\0",
+            b"tent",
+            &[b'x'; 255],
+            &[b'x'; 256],
+        ] {
             let other = account_id(candidate).unwrap_or([0; 256]);
             assert!(!openssl::memcmp::eq(&account, &other));
         }
@@ -739,17 +792,31 @@ mod tests {
                 let which = (position + pair) % 2;
                 let name = [b"test-one", b"test-two"][which];
                 let data = signed_data(b"fixture", name);
-                let proof = key_blob(&Signer::new_without_digest(&other).unwrap().sign_oneshot_to_vec(&data).unwrap());
+                let proof = key_blob(
+                    &Signer::new_without_digest(&other)
+                        .unwrap()
+                        .sign_oneshot_to_vec(&data)
+                        .unwrap(),
+                );
                 let start = Instant::now();
-                let accepted = signed_key_allowed(&public, b"fixture", name, &proof,
-                                                  matches_account(black_box(name), &account));
+                let accepted = signed_key_allowed(
+                    &public,
+                    b"fixture",
+                    name,
+                    &proof,
+                    matches_account(black_box(name), &account),
+                );
                 elapsed[which].push(start.elapsed().as_nanos());
                 assert!(!accepted);
             }
         }
-        for times in &mut elapsed { times.sort_unstable(); }
-        eprintln!("TXT-AUTH 256 paired local Ed25519 denials per fixture, median {} / {} ns",
-                  elapsed[0][128], elapsed[1][128]);
+        for times in &mut elapsed {
+            times.sort_unstable();
+        }
+        eprintln!(
+            "TXT-AUTH 256 paired local Ed25519 denials per fixture, median {} / {} ns",
+            elapsed[0][128], elapsed[1][128]
+        );
     }
 
     #[test]

@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 
-from admission import Admission, administrator_peer, source_bucket, source_key
+from admission import Admission, administrator_peer, source_bucket
 from preauth import IDENTIFICATION, INITIAL_TIMEOUT, MAX_PREFIX, QUEUE_TIMEOUT, ready
 from server_keys import trusted_file
 from runtime_identity import CodeIdentity, RuntimeLease

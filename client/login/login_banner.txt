@@ -1,0 +1,22 @@
+      .--------.         _   _       _   ____  _
+     /  .----.  \       | | | | ___ | |_/ ___|| |_ ___  _ __   ___
+    |  |      |  |      | |_| |/ _ \| __\___ \| __/ _ \| '_ \ / _ \
+  .-'--'------'--'-.    |  _  | (_) | |_ ___) | || (_) | | | |  __/
+  |        )       |    |_| |_|\___/ \__|____/ \__\___/|_| |_|\___|
+  |     ) /(       |
+  |    ( /  )      |    HARDENED SSH-2
+  |     \__/       |    AUTHENTICATION SUCCESSFUL
+  '----------------'
+
+Verified server       {0}
+Host key fingerprint  {1}
+Authenticated user    {2}
+
+The server proved its identity against the trusted host key and
+verified your public-key signature. Session traffic is encrypted
+in both directions. HotStone rejects packets that fail integrity checks.
+
+SECURITY NOTICE
+An unexpected host key change can indicate server impersonation.
+Before replacing the trusted key, confirm the new fingerprint with
+the server administrator through an independent channel.

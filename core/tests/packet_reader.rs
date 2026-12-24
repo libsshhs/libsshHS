@@ -37,31 +37,46 @@ fn consecutive_frames_leave_the_next_header_for_the_caller() {
     let mut reader = PacketReader::default();
     let (used, first) = reader.read(&input).unwrap();
     assert_eq!((used, first), (EMPTY_IGNORE.len(), Some(EMPTY_PAYLOAD)));
-    assert_eq!(reader.read(&input[used..]), Ok((second.len(), Some(payload.as_slice()))));
+    assert_eq!(
+        reader.read(&input[used..]),
+        Ok((second.len(), Some(payload.as_slice())))
+    );
 }
 
 #[test]
 fn maximum_wire_size_and_mandatory_payload_size() {
-    for (wire, payload) in [ignore_packet(32_768 - 5, 11), ignore_packet(MAX_WIRE_SIZE - 14, 4)] {
+    for (wire, payload) in [
+        ignore_packet(32_768 - 5, 11),
+        ignore_packet(MAX_WIRE_SIZE - 14, 4),
+    ] {
         let mut reader = PacketReader::default();
         for byte in &wire[..wire.len() - 1] {
             assert_eq!(reader.read(std::slice::from_ref(byte)), Ok((1, None)));
         }
-        assert_eq!(reader.read(&wire[wire.len() - 1..]), Ok((1, Some(payload.as_slice()))));
+        assert_eq!(
+            reader.read(&wire[wire.len() - 1..]),
+            Ok((1, Some(payload.as_slice())))
+        );
     }
 }
 
 #[test]
 fn supports_full_one_byte_padding_range() {
     let (wire, payload) = ignore_packet(7, 255);
-    assert_eq!(PacketReader::default().read(&wire), Ok((wire.len(), Some(payload.as_slice()))));
+    assert_eq!(
+        PacketReader::default().read(&wire),
+        Ok((wire.len(), Some(payload.as_slice())))
+    );
 }
 
 #[test]
 fn length_errors_are_terminal() {
     for length in [0u32, 4, 13, MAX_WIRE_SIZE as u32, u32::MAX] {
         let mut reader = PacketReader::default();
-        assert_eq!(reader.read(&length.to_be_bytes()), Err(ReadError::InvalidLength));
+        assert_eq!(
+            reader.read(&length.to_be_bytes()),
+            Err(ReadError::InvalidLength)
+        );
         assert_eq!(reader.read(&EMPTY_IGNORE), Err(ReadError::InvalidLength));
     }
 }
@@ -71,7 +86,10 @@ fn padding_must_leave_at_least_one_message_byte() {
     for padding in [0, 3, 11, 12, 255] {
         let mut wire = EMPTY_IGNORE;
         wire[4] = padding;
-        assert_eq!(PacketReader::default().read(&wire), Err(ReadError::InvalidPadding));
+        assert_eq!(
+            PacketReader::default().read(&wire),
+            Err(ReadError::InvalidPadding)
+        );
     }
 }
 
@@ -86,7 +104,10 @@ fn negative_fragmented_length_after_a_valid_packet() {
             let (used, packet) = reader.read(&input).unwrap();
             assert_eq!((used, packet), (EMPTY_IGNORE.len(), Some(EMPTY_PAYLOAD)));
             assert_eq!(reader.read(&input[used..used + split]), Ok((split, None)));
-            assert_eq!(reader.read(&input[used + split..]), Err(ReadError::InvalidLength));
+            assert_eq!(
+                reader.read(&input[used + split..]),
+                Err(ReadError::InvalidLength)
+            );
             assert_eq!(reader.read(&EMPTY_IGNORE), Err(ReadError::InvalidLength));
         }
     }

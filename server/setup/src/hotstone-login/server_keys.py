@@ -5,11 +5,11 @@ from pathlib import Path
 import stat
 
 from cryptography.hazmat.primitives import serialization as ser
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from setup_config import CONFIG
 from setup_system import write
-from login_keys import public_line, fingerprint
+from login_keys import public_line, fingerprint, login_public as parse_login, login_bytes
 
 HOST_KEY = CONFIG.parent / 'host_ed25519'
 HOST_PUBLIC = CONFIG.parent / 'host_ed25519.pub'
@@ -44,10 +44,7 @@ def load_host(path=HOST_KEY):
 
 
 def load_login(path=LOGIN_PUBLIC):
-    key = ser.load_ssh_public_key(trusted_file(path))
-    if not isinstance(key, Ed25519PublicKey):
-        raise ValueError('Ed25519 login key required')
-    return key
+    return parse_login(trusted_file(path))
 
 
 def load_login_for_user(user, path=LOGIN_BINDING):
@@ -61,10 +58,7 @@ def load_login_for_user(user, path=LOGIN_BINDING):
             or type(value['schema']) is not int or value['schema'] != 1
             or value['user'] != user or not isinstance(value['public_key'], str)):
         raise PermissionError('Login key snapshot does not match the configured account')
-    key = ser.load_ssh_public_key(value['public_key'].encode('ascii'))
-    if not isinstance(key, Ed25519PublicKey):
-        raise ValueError('Ed25519 login key required')
-    return key
+    return parse_login(value['public_key'].encode('ascii'))
 
 
 def prepare(stage):
@@ -88,8 +82,8 @@ def commit(stage, login_public, *, user):
         raise PermissionError('Only root installs server identities')
     material = trusted_file(stage / 'root-host-key', private=True)
     key = ser.load_ssh_private_key(material, password=None)
-    login = ser.load_ssh_public_key(login_public)
-    if not isinstance(login, Ed25519PublicKey) or public_line(login) == public_line(key.public_key()):
+    login = parse_login(login_public)
+    if login_bytes(login) == login_bytes(key.public_key()):
         raise ValueError('Separate host and login keys required')
     CONFIG.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     for parent in (CONFIG.parent, *CONFIG.parent.parents):

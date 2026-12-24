@@ -185,7 +185,11 @@ fn methods(p: Policy) -> impl Iterator<Item = Kex> {
 fn ciphers(p: Policy) -> impl Iterator<Item = Aead> {
     // With compatibility enabled, advertise only AES when available. Both peers
     // must compute the same first mutual cipher from the transmitted lists.
-    let mask = if p.flags & 1 != 0 && p.cipher_mask & 2 != 0 { 2 } else { p.cipher_mask };
+    let mask = if p.flags & 1 != 0 && p.cipher_mask & 2 != 0 {
+        2
+    } else {
+        p.cipher_mask
+    };
     [Aead::Chacha, Aead::Aes]
         .into_iter()
         .filter(move |c| mask & *c as u32 != 0)
@@ -298,7 +302,9 @@ pub(crate) fn select_for_host(
         && (names.split(|v| *v == b',').next() != methods(p).next().map(Kex::name)
             || host.split(|v| *v == b',').next() != Some(host_algorithm));
     Ok(Suite {
-        ext_info_client: initial && server && names.split(|v| *v == b',').any(|n| n == b"ext-info-c"),
+        ext_info_client: initial
+            && server
+            && names.split(|v| *v == b',').any(|n| n == b"ext-info-c"),
         kex,
         c2s,
         s2c,

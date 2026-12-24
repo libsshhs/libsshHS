@@ -1,6 +1,6 @@
 # Connect to the HotStone SSH server
 
-[Install Preview 11-3 on Debian 13 amd64](Installation.md) before configuring a client. Keep your original server terminal available until you have tested a separate login.
+[Install Preview 12-4 on Debian 13 amd64](Installation.md) before configuring a client. The profiles below use regular Ed25519 files. For FIDO2 use the [Windows PowerShell instructions](https://docs.libsshhs.org/hotstone-login.html#login-key). Keep your original server terminal available until you have tested a separate login.
 
 ## 1. Test the connection
 
@@ -57,4 +57,4 @@ On the **PC, in the Windows CLI folder**, paste one command at a time and press 
 2. **Server terminal (A).** Run `sudo journalctl -u hotstone-login.service -n 40 --no-pager` and press **Enter** to see recent service activity.
 3. **Your computer (B).** Update the saved profile if the address or port changed. Test a new connection and run `id -un` on the server. Press **Enter** and check the account name before closing A.
 
-Preview 11-3 uses one Linux account and one authorized Ed25519 key. Its optional OpenSSH switch restores the previous settings if confirmation expires. [OpenSSH switch and reboot verification](https://docs.libsshhs.org/hotstone-login.html#handover)
+Preview 12-4 uses one Linux account and one authorized Ed25519 or FIDO2 Ed25519-SK key. Its optional OpenSSH switch restores the previous settings if confirmation expires. [OpenSSH switch and reboot verification](https://docs.libsshhs.org/hotstone-login.html#handover)

@@ -2,7 +2,6 @@
 import hashlib
 import ipaddress
 import json
-import os
 from pathlib import Path
 import time
 

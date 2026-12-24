@@ -118,6 +118,14 @@ LIBSSHHS_SERVER_API int32_t libsshHS_server_transport_info_v2(const libsshHS_ser
 LIBSSHHS_CLIENT_API int32_t libsshHS_client_set_revocation_selectors(libsshHS_client *context, const uint8_t *digests, size_t count) LIBSSHHS_NOEXCEPT;
 LIBSSHHS_SERVER_API int32_t libsshHS_server_set_revocation_selectors(libsshHS_server *context, const uint8_t *digests, size_t count) LIBSSHHS_NOEXCEPT;
 typedef struct { const uint8_t *data; size_t length; uint32_t value; } libsshHS_event;
+/* RFC 4252 authentication banner text in arrival order, up to 65536 bytes.
+ * The text accumulates during authentication and stays available after DONE,
+ * a terminal error or stop, until free. The borrowed bytes are valid until the
+ * next call of next or free; stop keeps them in place. Returns NULL and sets
+ * length to zero when no text was received. The server supplies these bytes
+ * unfiltered. Before display, decode them as UTF-8 and replace control
+ * characters other than line breaks and tab (RFC 4252 section 5.4). */
+LIBSSHHS_CLIENT_API const uint8_t *libsshHS_client_auth_banner(const libsshHS_client *context, size_t *length) LIBSSHHS_NOEXCEPT;
 enum {
     LIBSSHHS_DONE = 0, LIBSSHHS_READ = 1, LIBSSHHS_WRITE, LIBSSHHS_SIGN,
     LIBSSHHS_TRUST, LIBSSHHS_EXEC, LIBSSHHS_STDOUT, LIBSSHHS_STDERR, LIBSSHHS_POLL_INPUT,
@@ -185,6 +193,69 @@ LIBSSHHS_SERVER_API void libsshHS_server_key_free(libsshHS_server_key *key) LIBS
  * The host must enforce a wall-clock authentication deadline, including blocked I/O
  * and signer waits. The host owns transport, signing and command handling. */
 LIBSSHHS_CLIENT_API int32_t libsshHS_client_start(libsshHS_client *context, const libsshHS_config *config) LIBSSHHS_NOEXCEPT;
+#if defined(_WIN32)
+/* Windows client extension, ABI 1. Select one method before either start.
+ * Default PUBLICKEY keeps the Ed25519 / security-key behaviour. For PASSWORD
+ * or KEYBOARD_INTERACTIVE, zero config.user_key and do not call set_security_key.
+ * Host trust (a matching pin or an approved host certificate) remains mandatory.
+ * No automatic retries or fallback. AUTH includes unavailable methods and
+ * partial success. Resolve the new function by name when loading older DLLs. */
+enum {
+    LIBSSHHS_AUTH_PUBLICKEY = 0,
+    LIBSSHHS_AUTH_PASSWORD = 1,
+    LIBSSHHS_AUTH_KEYBOARD_INTERACTIVE = 2
+};
+LIBSSHHS_CLIENT_API int32_t libsshHS_client_set_auth_method(libsshHS_client *context, uint32_t method) LIBSSHHS_NOEXCEPT;
+
+/* Additional next events, only for the two explicitly selected methods.
+ * Text and replies are length-delimited UTF-8. Never append a terminator.
+ * PASSWORD asks for the current password (empty event). NEW_PASSWORD carries
+ * the server's password-change prompt. Confirm a change with the user first.
+ * Reply to either with 1..4096 bytes, always hidden. At most three changes.
+ * Each keyboard-interactive round begins with KBDINT_NAME and KBDINT_INSTRUCTION.
+ * Both have value = prompt count (possibly zero). Display each as untrusted
+ * plain text, acknowledge with (NULL,0), then handle exactly that many
+ * KBDINT_PROMPT events in order. value = 0 hides input, 1 permits echo.
+ * Reply with 0..2048 bytes per prompt. (NULL,0) sends an empty answer.
+ * Up to 16 rounds, 16 prompts per round and 64 prompts total.
+ * Wipe caller buffers after reply. Never log replies or replay credentials.
+ * To abort use stop(CANCELLED) or stop(TIMEOUT), including during a prompt.
+ * INVALID on reply leaves the current event pending. */
+enum {
+    LIBSSHHS_PASSWORD = 52, LIBSSHHS_NEW_PASSWORD,
+    LIBSSHHS_KBDINT_NAME, LIBSSHHS_KBDINT_INSTRUCTION, LIBSSHHS_KBDINT_PROMPT,
+    LIBSSHHS_PUBLIC_KEY_SIGN = 57, LIBSSHHS_SOCKS_READ, LIBSSHHS_SOCKS_WRITE,
+    LIBSSHHS_SOCKS_AUTHORIZE
+};
+
+/* Windows auth.2 extensions. All setters run before start. Public keys below
+ * are binary SSH blobs (base64-decoded second column of an OpenSSH .pub file).
+ * RSA uses 2048..8192 bits and SHA-512 or SHA-256 signatures only.
+ * To pin an RSA host set host_known=0 and zero host_key. In this mode TRUST
+ * carries the entire matching blob. No host certificate or agent forwarding. */
+LIBSSHHS_CLIENT_API int32_t libsshHS_client_set_rsa_host_key(libsshHS_client *ctx, const uint8_t *key, size_t length) LIBSSHHS_NOEXCEPT;
+/* Pick one login identity. Keep method PUBLICKEY and zero user_key.
+ * Import a single RSA OpenSSH file, plain or bcrypt + AES-256-CTR. Passphrase
+ * and file are borrowed during this call. Bounds match client_key_import.
+ * The DLL signs internally after host verification and an accepted probe. */
+LIBSSHHS_CLIENT_API int32_t libsshHS_client_set_rsa_key_file(libsshHS_client *ctx, const uint8_t *file, size_t length, const uint8_t *pass, size_t pass_length, uint32_t max_rounds) LIBSSHHS_NOEXCEPT;
+/* Alternatively use an external signer with an RSA blob (require_uv=0) or
+ * sk-ecdsa-sha2-nistp256@openssh.com blob (presence required, require_uv=1
+ * also requires user verification). PUBLIC_KEY_SIGN supplies exact SSH data.
+ * value is 512 or 256 for RSA, 1 for ECDSA-SK. Reply with the complete SSH
+ * signature blob (1..1100 bytes). For ECDSA-SK include flags and counter.
+ * Use stop(SIGNER_REFUSED) on refusal. The DLL verifies before submission. */
+LIBSSHHS_CLIENT_API int32_t libsshHS_client_set_public_key_blob(libsshHS_client *ctx, const uint8_t *key, size_t length, uint32_t require_uv) LIBSSHHS_NOEXCEPT;
+/* SOCKS5 CONNECT. The application owns the loopback-only listener, deadlines
+ * and local socket. FORWARD_BOUND.value=5, empty data. Use the direct TCP
+ * FORWARD_WAIT contract below. For SOCKS_READ return 1..value local bytes
+ * (empty on EOF). Deliver SOCKS_WRITE bytes before acknowledging with NULL,0.
+ * For SOCKS_AUTHORIZE check string destination + u32 port and reply byte 1
+ * to permit, 0 to deny. Success is sent only after SSH open confirmation.
+ * One local connection at a time per SSH context. No BIND or UDP. */
+LIBSSHHS_CLIENT_API int32_t libsshHS_client_set_socks5(libsshHS_client *ctx) LIBSSHHS_NOEXCEPT;
+#endif
+
 /* Opt in before either client start. config.user_key is the raw Ed25519 SK
  * public key. application is copied (4..255 printable ASCII bytes starting
  * with "ssh:"). require_uv is 0 or 1. User presence is always required.

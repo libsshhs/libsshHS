@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run one SSH command with a pinned host and an Ed25519 security key in the local OpenSSH agent."""
+"""Run one SSH command with a pinned host and a security key or RSA identity in the local OpenSSH agent."""
 
 import argparse
 import base64
@@ -16,6 +16,8 @@ import time
 from pathlib import Path
 
 SK = b"sk-ssh-ed25519@openssh.com"
+EC_SK = b"sk-ecdsa-sha2-nistp256@openssh.com"
+RSA = b"ssh-rsa"
 KEY = C.c_ubyte * 32
 WINDOWS_AGENT_PIPE = r"\\.\pipe\openssh-ssh-agent"
 
@@ -58,10 +60,17 @@ def read_public(path, algorithm):
     if len(line) > 8192 or len(line.splitlines()) != 1:
         raise ValueError(f"{path}: expected one OpenSSH public key")
     parts = line.split()
-    if len(parts) < 2 or parts[0] != algorithm:
-        raise ValueError(f"{path}: expected {algorithm.decode()}")
+    accepted = (algorithm,) if isinstance(algorithm, bytes) else algorithm
+    if len(parts) < 2 or parts[0] not in accepted:
+        raise ValueError(f"{path}: unexpected public key algorithm")
+    algorithm = parts[0]
     blob = base64.b64decode(parts[1], validate=True)
     name, rest = unpack_field(blob)
+    if name != algorithm:
+        raise ValueError(f"{path}: inconsistent public key algorithm")
+    if algorithm in (EC_SK, RSA):
+        # The Windows DLL validates the full key and application before start.
+        return blob, None, None
     public, rest = unpack_field(rest)
     application = None
     if algorithm == SK:
@@ -85,8 +94,8 @@ def read_exact(stream, size):
     return bytes(buf)
 
 
-def agent_exchange(stream, blob, message):
-    packet = field(b"\x0d" + field(blob) + field(message) + bytes(4))
+def agent_exchange(stream, blob, message, flags=0):
+    packet = field(b"\x0d" + field(blob) + field(message) + struct.pack(">I", flags))
     view = memoryview(packet)
     while view:
         sent = stream.write(view)
@@ -94,7 +103,7 @@ def agent_exchange(stream, blob, message):
             raise OSError("Agent write failed")
         view = view[sent:]
     size = int.from_bytes(read_exact(stream, 4), "big")
-    if not 1 <= size <= 1024:
+    if not 1 <= size <= 1105:
         raise ValueError("Invalid agent response size")
     reply = read_exact(stream, size)
     if reply == b"\x05":
@@ -107,7 +116,7 @@ def agent_exchange(stream, blob, message):
     return signature
 
 
-def sign_with_agent(blob, message):
+def sign_with_agent(blob, message, flags=0):
     # Waiting on a Windows named pipe is synchronous. Keep Ctrl+C and the
     # local deadline effective while the agent is waiting for the user's touch.
     result = queue.Queue(maxsize=1)
@@ -116,7 +125,7 @@ def sign_with_agent(blob, message):
         try:
             if os.name == "nt":
                 with open(WINDOWS_AGENT_PIPE, "r+b", buffering=0) as stream:
-                    signature = agent_exchange(stream, blob, message)
+                    signature = agent_exchange(stream, blob, message, flags)
             else:
                 address = os.environ.get("SSH_AUTH_SOCK")
                 if not address:
@@ -125,7 +134,7 @@ def sign_with_agent(blob, message):
                     agent.settimeout(60)
                     agent.connect(address)
                     with agent.makefile("rwb", buffering=0) as stream:
-                        signature = agent_exchange(stream, blob, message)
+                        signature = agent_exchange(stream, blob, message, flags)
             result.put(signature)
         except (OSError, ValueError, AgentRefusal) as exc:
             result.put(exc)
@@ -158,6 +167,11 @@ def load_api(path):
     ):
         fn = getattr(lib, "libsshHS_client_" + name)
         fn.argtypes, fn.restype = args, result
+    for name in ("set_public_key_blob", "set_rsa_host_key"):
+        fn = getattr(lib, "libsshHS_client_" + name, None)
+        if fn is not None:
+            fn.argtypes = [handle, C.c_char_p, C.c_size_t] + ([C.c_uint32] if name == "set_public_key_blob" else [])
+            fn.restype = C.c_int32
     return lib
 
 
@@ -223,8 +237,10 @@ class ForwardedAgent:
 def run_client(lib, transport, user, command, host_public, identity, require_uv, signer=sign_with_agent,
                stdout=None, stderr=None, forward_path=None):
     blob, public, application = identity
-    cfg = Config(C.sizeof(Config), user.encode(), command.encode(), KEY.from_buffer_copy(host_public),
-                 KEY.from_buffer_copy(public), 1)
+    rsa_host = len(host_public) != 32
+    cfg = Config(C.sizeof(Config), user.encode(), command.encode(),
+                 KEY() if rsa_host else KEY.from_buffer_copy(host_public),
+                 KEY() if public is None else KEY.from_buffer_copy(public), int(not rsa_host))
     ctx = lib.libsshHS_client_new()
     if not ctx:
         raise MemoryError("Could not allocate SSH client")
@@ -237,8 +253,17 @@ def run_client(lib, transport, user, command, host_public, identity, require_uv,
             if lib.libsshHS_client_set_agent_forward(ctx):
                 raise ValueError("Could not enable agent forwarding")
         policy = Policy(size=C.sizeof(Policy))
+        if rsa_host:
+            set_host = getattr(lib, "libsshHS_client_set_rsa_host_key", None)
+            if set_host is None or set_host(ctx, host_public, len(host_public)):
+                raise ValueError("Invalid or unsupported RSA host pin")
+        if public is None:
+            set_key = getattr(lib, "libsshHS_client_set_public_key_blob", None)
+            if set_key is None or set_key(ctx, blob, len(blob), int(require_uv)):
+                raise ValueError("Invalid or unsupported public key or UV setting")
+        elif lib.libsshHS_client_set_security_key(ctx, application, len(application), int(require_uv)):
+            raise ValueError("Invalid security key application")
         if (lib.libsshHS_client_configure(ctx, C.byref(policy))
-                or lib.libsshHS_client_set_security_key(ctx, application, len(application), int(require_uv))
                 or lib.libsshHS_client_start(ctx, C.byref(cfg))):
             raise ValueError("Invalid SSH client configuration")
         event = Event()
@@ -261,9 +286,16 @@ def run_client(lib, transport, user, command, host_public, identity, require_uv,
             elif kind in (6, 7):
                 stream = (stdout or sys.stdout.buffer) if kind == 6 else (stderr or sys.stderr.buffer)
                 stream.write(C.string_at(event.data, event.length))
-            elif kind == 11:
+            elif kind in (11, 57):
                 try:
-                    answer = signer(blob, C.string_at(event.data, event.length))
+                    message = C.string_at(event.data, event.length)
+                    if kind == 57 and event.value in (256, 512):
+                        # SSH_AGENT_RSA_SHA2_256 and SSH_AGENT_RSA_SHA2_512.
+                        answer = signer(blob, message, 2 if event.value == 256 else 4)
+                    elif kind == 11 or event.value == 1:
+                        answer = signer(blob, message)
+                    else:
+                        raise ValueError("Unexpected signing algorithm")
                 except KeyboardInterrupt:
                     lib.libsshHS_client_stop(ctx, -11)
                     continue
@@ -286,8 +318,8 @@ def run_client(lib, transport, user, command, host_public, identity, require_uv,
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--library", type=Path, required=True)
-    parser.add_argument("--public-key", type=Path, required=True, help="Ed25519-SK public key loaded in your agent")
-    parser.add_argument("--host-key", type=Path, required=True, help="trusted Ed25519 public key for this host and port")
+    parser.add_argument("--public-key", type=Path, required=True, help="agent public key (Ed25519-SK, or ECDSA-SK / RSA with Windows auth.2)")
+    parser.add_argument("--host-key", type=Path, required=True, help="trusted Ed25519 or RSA public key for this host and port")
     parser.add_argument("--user", required=True)
     parser.add_argument("--port", type=int, default=22)
     parser.add_argument("--idle-timeout", type=float, metavar="SECONDS",
@@ -301,8 +333,12 @@ def main():
     if args.idle_timeout is not None and args.idle_timeout <= 0:
         parser.error("--idle-timeout must be positive")
     lib = load_api(args.library)
-    _, host_public, _ = read_public(args.host_key, b"ssh-ed25519")
-    identity = read_public(args.public_key, SK)
+    host_blob, host_public, _ = read_public(args.host_key, (b"ssh-ed25519", RSA))
+    if host_public is None:
+        if len(host_blob) <= 32:
+            raise ValueError("Invalid RSA host blob")
+        host_public = host_blob
+    identity = read_public(args.public_key, (SK, EC_SK, RSA))
     with socket.create_connection((args.host, args.port), timeout=30) as conn:
         # The connect timeout would otherwise also end a command that is silent for that long.
         conn.settimeout(args.idle_timeout)

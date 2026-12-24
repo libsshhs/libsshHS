@@ -1,12 +1,12 @@
 Package: hotstone-login
-Version: 0.1.0~preview.11-3
+Version: 0.1.0~preview.12-5
 Architecture: amd64
 Section: net
 Priority: optional
 Maintainer: libsshHS contributors <info@libsshhs.org>
 Pre-Depends: python3 (>= 3.11)
-Depends: libsshhs-server1 (= 0.12.0~beta.3+hotstone.2-1), python3-cryptography, systemd, libpam0g, libpam-modules, libpam-runtime, libpam-systemd, libpam-lastlog2, libpam-wtmpdb, wtmpdb, libseccomp2, openssh-client, passwd, sudo, util-linux
+Depends: libsshhs-server1 (= 0.12.0~beta.3+hotstone.3-1), python3-cryptography, systemd, libpam0g, libpam-modules, libpam-runtime, libpam-systemd, libpam-lastlog2, libpam-wtmpdb, wtmpdb, libseccomp2, openssh-client, passwd, sudo, util-linux
 Description: HotStone SSH login with isolated transport and PAM sessions
  Serves shells, commands and SFTP for one Linux account and one authorized
- Ed25519 key. An unprivileged process handles the network protocol. A separate
+ Ed25519 or FIDO2 key. An unprivileged process handles the network protocol. A separate
  root broker checks the login and opens the PAM session.

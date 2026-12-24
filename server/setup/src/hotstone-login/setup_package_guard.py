@@ -376,4 +376,4 @@ if __name__ == '__main__':
             print(f'HotStone: {error}', file=sys.stderr, flush=True)
         except OSError:
             pass
-        raise SystemExit(1)
+        raise SystemExit(1) from None

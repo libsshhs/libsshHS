@@ -47,19 +47,27 @@ def preview():
     windows.key_page(ui, "1")
     windows.key_page(ui, "2")
     windows.key_page(ui, "3")
+    windows.key_page(ui, "new-sk")
+    windows.key_page(ui, "existing-sk")
+    windows.key_page(ui, "keep-sk")
     host, host_pin = example(7)
     settings = SimpleNamespace(user="thomo", destination="192.0.2.42", port=2223)
     pins = {"host": host_pin, "host_public": host, "client": example(5)[1]}
     ui.page(4, "Verify the key", windows.fingerprint_lines(settings.user, pins["client"]))
     windows.login_page(ui, settings, pins, True)
+    from login_keys import SecurityKey, fingerprint
+    settings.require_fido2 = True
+    pins["client"] = fingerprint(SecurityKey(bytes(range(32))))
+    ui.page(4, "Verify the FIDO2 key", windows.fingerprint_lines(settings.user, pins["client"]))
+    windows.login_page(ui, settings, pins, True)
     endpoint = "   thomo@192.0.2.42   TCP 2223"
-    ui.page(8, "Start the protected OpenSSH switch", setup_finish._windows_handover(endpoint, host_pin))
+    ui.page(8, "Start the protected OpenSSH switch", setup_finish._windows_handover(endpoint, host_pin, fido2=True))
     ui.ask("Enter to check, Q to leave")
-    ui.page(8, "Confirm from a second fresh login", setup_finish._windows_handover(endpoint, host_pin, "04:59"))
+    ui.page(8, "Confirm from a second fresh login", setup_finish._windows_handover(endpoint, host_pin, "04:59", fido2=True))
     ui.ask("Enter to refresh")
     return "HOTSTONE   /   WINDOWS   /   LOCAL SCREEN PREVIEW\n" + (
         "Example data for review only. The address and both keys are fictitious.\n"
-        "The three key screens show alternatives. Choose one during setup.\n"
+        "The key screens show alternatives. Choose one during setup.\n"
         "For installation, use only the verifier from a trusted server session.\n\n"
         + "\n\n\n".join("\n".join(lines) for lines in ui.screens) + "\n")
 

@@ -196,6 +196,9 @@ def soname_packages(sdk_root, output):
                     copy(examples / name, docs / "examples" / name)
             if role == "client" and session_example.is_file():
                 copy(session_example, docs / "examples" / session_example.name)
+                if (examples / "hotstone_console.py").is_file():
+                    for name in ("hotstone_console.py", "login_keys.py", "login_banner.txt"):
+                        copy(examples / name, docs / "examples" / name)
             control(stage, base + "-dev", version, ARCH, f"{base}1 (= {version})", SUMMARY[role] + " (development)",
                     (*ABOUT, " .", " This package contains the C header, the linker name and pkg-config data."),
                     "libdevel", ("Multi-Arch: same", f"Breaks: {base} (<< {version})",

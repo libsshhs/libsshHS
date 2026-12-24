@@ -18,6 +18,8 @@ import uuid
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from auth_guard import AuthGuard, raw_public
+from login_keys import check_login_mode, login_bytes
+from setup_config import STATE
 from broker_protocol import BOOTSTRAP, FAILURE, receive, send
 from channel import Channel, wait_channels
 from hotstone_logind import channel_event, environment
@@ -82,7 +84,7 @@ def serve_connection(conn, settings, library, *, status_fd=None, test_identity=N
     if test_mode:
         if os.getuid() == 0 or not peer.is_loopback:
             raise PermissionError('Unprivileged protocol test must remain on loopback')
-        host_key, login_key, account = test_identity
+        host_key, login_key, account = test_identity[:3]
         if account.pw_uid != os.getuid():
             raise PermissionError('Protocol test must use the current account')
         worker_options = {}
@@ -107,7 +109,11 @@ def serve_connection(conn, settings, library, *, status_fd=None, test_identity=N
     spec = {'connection': uuid.uuid4().hex, 'user': account.pw_name, 'uid': account.pw_uid,
             'peer': str(peer), 'boot': Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
             'usec': time.monotonic_ns() // 1000, 'invocation': os.environ.get('INVOCATION_ID', '')}
-    guard = AuthGuard(account.pw_name, raw_public(login_key), host_key, account_policy, timeout=settings.auth_timeout)
+    check_login_mode(login_key, settings.require_fido2)
+    sk = login_key if settings.require_fido2 else None
+    guard = AuthGuard(account.pw_name, login_bytes(login_key), host_key, account_policy,
+                      timeout=settings.auth_timeout, security_key=sk,
+                      counter_directory=(test_identity[3] if test_mode and sk else STATE))
     env = environment(conn, account)
     host = raw_public(host_key.public_key())
     channels = {}
@@ -121,7 +127,8 @@ def serve_connection(conn, settings, library, *, status_fd=None, test_identity=N
                            **worker_options)
         child.close()
         send(parent, BOOTSTRAP, data=json.dumps({'user': account.pw_name,
-             'host': base64.b64encode(host).decode(), 'login': base64.b64encode(raw_public(login_key)).decode(),
+             'host': base64.b64encode(host).decode(), 'login': base64.b64encode(login_bytes(login_key)).decode(),
+             'sk_application': sk.application.decode('ascii') if sk else None,
              'library': str(library), 'timeout': settings.auth_timeout,
              'preamble': base64.b64encode(preamble).decode()}).encode())
         def factory():
@@ -141,6 +148,8 @@ def serve_connection(conn, settings, library, *, status_fd=None, test_identity=N
                 result = guard.challenge()
             elif kind == 53:
                 result = guard.sign_exchange(data)
+            elif kind == 12:
+                result = guard.counter_hint(data)
             elif kind == 54:
                 result = guard.authenticate(data)
                 parent.settimeout(None)

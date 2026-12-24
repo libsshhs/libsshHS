@@ -164,3 +164,24 @@ fn outputs_may_be_uninitialized() {
         );
     }
 }
+
+#[test]
+fn fresh_context_options_and_stop_contract() {
+    let mut ctx = Session::default();
+    let command = c"test".as_ptr();
+    unsafe {
+        assert_eq!(t_revoked(&mut ctx, std::ptr::null(), 0), 0);
+        assert_eq!(t_selectors(&mut ctx, std::ptr::null(), 0), 0);
+        assert_eq!(t_security_key(&mut ctx, b"ssh:test".as_ptr(), 8, 1), 0);
+        assert_eq!(t_channels(&mut ctx, &command, 1, 32768), 0);
+        assert_eq!(t_rekey(&mut ctx), Error::Invalid as i32);
+        assert_eq!(
+            t_reply(&mut ctx, std::ptr::null(), 0),
+            Error::Invalid as i32
+        );
+        assert_eq!(t_stop(&mut ctx, -1), Error::Invalid as i32);
+        assert_eq!(t_stop(&mut ctx, -11), 0);
+        assert_eq!(t_stop(&mut ctx, -11), 0);
+        assert_eq!(t_sftp(&mut Session::default()), 0);
+    }
+}

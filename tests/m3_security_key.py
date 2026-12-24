@@ -23,7 +23,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-SDK = ROOT / "client/packages/m3/0.9.0-rc.1"
+from sdk_paths import current_sdk
+
+SDK = current_sdk("client")
 DRIVER = ROOT / "client/examples/hotstone-sk-client.py"
 spec = importlib.util.spec_from_file_location("sk_client", DRIVER)
 client = importlib.util.module_from_spec(spec)
@@ -67,6 +69,11 @@ def run_case(transport, public, host, user, case, signer, sdk):
     key = client.read_public(Path(public), client.SK)
     pin = client.read_public(Path(host), b"ssh-ed25519")[1]
     if case == "wrong-host":
+        # A wrong but well-formed pin must reach host authentication.
+        other = client.read_public(Path(host).with_name("other-host.pub"), b"ssh-ed25519")[1]
+        assert other != pin
+        pin = other
+    elif case == "invalid-host":
         pin = bytes(32)
     output = io.BytesIO()
     status = client.run_client(client.load_api(libpath), transport, user, "p51", pin,
@@ -138,6 +145,9 @@ def main(args):
     if provider.name != "sk-dummy.so":
         raise ValueError("This test requires OpenSSH's sk-dummy.so regression provider")
     user = getpass.getuser()
+    if not args.sdk.is_dir():
+        raise SystemExit(f"Missing SDK at {args.sdk}. Use --sdk with the unpacked two-platform client SDK.")
+    (ROOT / "build/m3").mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".p51-", dir=Path.home()) as private, \
          tempfile.TemporaryDirectory(prefix="p51-public-", dir=ROOT / "build/m3") as shared:
         work, shared = Path(private), Path(shared)
@@ -149,9 +159,9 @@ def main(args):
                 if Path(sock).exists():
                     break
                 time.sleep(0.02)
-            for name, options in (("host", []), ("up", []), ("uv", ["verify-required"]),
+            for name, options in (("host", []), ("other-host", []), ("up", []), ("uv", ["verify-required"]),
                                   ("no-up", ["no-touch-required"]), ("absent", []), ("unlisted", [])):
-                kind = ["-t", "ed25519"] if name == "host" else [
+                kind = ["-t", "ed25519"] if name in ("host", "other-host") else [
                     "-w", str(provider), "-t", "ed25519-sk", "-O", "application=ssh:libsshhs-p51"]
                 for option in options:
                     kind += ["-O", option]
@@ -165,6 +175,17 @@ def main(args):
                            f"AuthorizedKeysFile {work}/authorized\nAllowUsers {user}\n"
                            "AuthenticationMethods publickey\nPubkeyAcceptedAlgorithms sk-ssh-ed25519@openssh.com\n"
                            "DisableForwarding yes\nPermitTTY no\nPermitUserRC no\nForceCommand printf P51-ok\n")
+            if not args.windows and args.sdk.resolve() == SDK.resolve():
+                # No transport is needed to reject malformed input, and no signer should run.
+                try:
+                    run_case(None, shared / "up.pub", shared / "host.pub", user,
+                             "invalid-host", None, args.sdk)
+                except ValueError as exc:
+                    if str(exc) != "Invalid SSH client configuration":
+                        raise
+                    print("P51 invalid host key rejected before connecting", flush=True)
+                else:
+                    raise AssertionError("Invalid host key accepted")
             for case, name, expected, calls in (
                 ("up", "up", 0, 1), ("uv", "uv", 0, 1), ("missing-uv", "up", -7, 1),
                 ("missing-up", "no-up", -7, 1), ("cancel", "up", -11, 1), ("timeout", "up", -10, 1),

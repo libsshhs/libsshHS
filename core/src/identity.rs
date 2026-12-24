@@ -13,7 +13,7 @@ const DEFAULT_ROUNDS: u32 = 64;
 const MAX_ROUNDS: u32 = 256;
 const ED25519: &[u8] = b"ssh-ed25519";
 
-fn unarmor(file: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+pub(crate) fn unarmor(file: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
     // Editors and shells add blank lines around the armor. Inside it nothing is ignored.
     let mut lines = std::str::from_utf8(file)
         .map_err(|_| Error::KeyFormat)?
@@ -72,6 +72,18 @@ fn private_key(data: &[u8], public: &[u8], block: usize) -> Result<PKey<Private>
 }
 
 fn parse(blob: &[u8], pass: &[u8], limit: u32) -> Result<PKey<Private>> {
+    parse_as(blob, pass, limit, public_key, private_key)
+}
+
+// Reuse the same bounded OpenSSH envelope and protected decryption buffers
+// for every supported key type. The original signer accepts Ed25519 only.
+pub(crate) fn parse_as<T>(
+    blob: &[u8],
+    pass: &[u8],
+    limit: u32,
+    public: fn(&[u8]) -> Result<&[u8]>,
+    decode: fn(&[u8], &[u8], usize) -> Result<T>,
+) -> Result<T> {
     let mut fields = Fields(
         blob.strip_prefix(b"openssh-key-v1\0")
             .ok_or(Error::KeyFormat)?,
@@ -82,7 +94,7 @@ fn parse(blob: &[u8], pass: &[u8], limit: u32) -> Result<PKey<Private>> {
     if fields.number()? != 1 {
         return Err(Error::KeyFormat);
     }
-    let public = public_key(fields.string()?)?;
+    let public = public(fields.string()?)?;
     let payload = fields.string()?;
     fields.end()?;
     match (cipher, kdf) {
@@ -93,7 +105,7 @@ fn parse(blob: &[u8], pass: &[u8], limit: u32) -> Result<PKey<Private>> {
             if payload.len() % 8 != 0 {
                 return Err(Error::KeyFormat);
             }
-            private_key(payload, public, 8)
+            decode(payload, public, 8)
         }
         (b"aes256-ctr", b"bcrypt") => {
             let mut opts = Fields(options);
@@ -126,7 +138,7 @@ fn parse(blob: &[u8], pass: &[u8], limit: u32) -> Result<PKey<Private>> {
             let mut plain = Zeroizing::new(vec![0u8; payload.len() + aes.block_size()]);
             let n = ctx.update(payload, &mut plain).map_err(|_| Error::Crypto)?;
             let tail = ctx.finalize(&mut plain[n..]).map_err(|_| Error::Crypto)?;
-            private_key(&plain[..n + tail], public, 16).map_err(|e| {
+            decode(&plain[..n + tail], public, 16).map_err(|e| {
                 if e == Error::Crypto {
                     e
                 } else {

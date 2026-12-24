@@ -25,8 +25,13 @@ import stat
 import sys
 import time
 
-from pam_policy import (LoginHistorySnapshot, snapshot_login_history,
-                        validate_pam_policy, verify_login_history)
+# The production probe imports these policy checks from the PAM session module.
+from pam_policy import (
+    LoginHistorySnapshot as LoginHistorySnapshot,
+    snapshot_login_history as snapshot_login_history,
+    validate_pam_policy,
+    verify_login_history as verify_login_history,
+)
 
 
 PAM_SUCCESS = 0
@@ -423,7 +428,7 @@ def _accounting_files(paths):
                     break
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
-                        raise TimeoutError("Login accounting database is locked")
+                        raise TimeoutError("Login accounting database is locked") from None
                     time.sleep(0.01)
         yield descriptors
     finally:
@@ -505,7 +510,7 @@ class LoginAccounting:
             record.ut_line, record.ut_user, record.ut_host = self.line, self.user[:32], self.remote
             record.ut_id = b"h" + int(self.line.rsplit(b"/", 1)[1]).to_bytes(3, "big")
             used = {_record_id(item) for item in records if item.ut_line != self.line}
-            for attempt in range(32):
+            for _ in range(32):
                 if _record_id(record) not in used:
                     break
                 record.ut_id = b"h" + os.urandom(3)

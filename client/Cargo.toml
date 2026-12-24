@@ -9,7 +9,10 @@ publish.workspace = true
 name = "sshhs_client"
 crate-type = ["cdylib"]
 
-[dependencies]
+[target.'cfg(windows)'.dependencies]
+sshhs-core = { path = "../core", features = ["windows-client-auth"] }
+
+[target.'cfg(not(windows))'.dependencies]
 sshhs-core = { path = "../core" }
 
 [build-dependencies]

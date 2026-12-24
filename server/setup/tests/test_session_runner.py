@@ -4,7 +4,6 @@ No test changes accounts, runs a real PAM stack, or writes system login records.
 The subprocess fixtures exercise real fork/PTY/pipe/exec/cleanup behavior; they
 do not establish or claim evidence for a privileged UID transition or logind.
 """
-import errno
 import json
 import os
 from pathlib import Path

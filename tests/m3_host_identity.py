@@ -3,6 +3,7 @@
 import argparse
 import os
 import queue
+import signal
 import socket
 import subprocess as sp
 import sys
@@ -48,8 +49,17 @@ def listening(command, work, passphrase=None, transcript=None):
         raise
     finally:
         if child.poll() is None:
-            child.terminate()
-        child.wait(timeout=5)
+            if os.name == "posix":
+                # Let the Python fixture close workers and flush its diagnostics.
+                child.send_signal(signal.SIGINT)
+            else:
+                child.terminate()
+        try:
+            child.wait(timeout=5)
+        except sp.TimeoutExpired:
+            child.kill()
+            child.wait(timeout=5)
+            raise
         reader.join(timeout=3)
         child.stdout.close()
 

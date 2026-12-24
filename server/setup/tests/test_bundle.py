@@ -13,7 +13,6 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
-import stat
 import subprocess
 import sys
 import tarfile
@@ -21,12 +20,18 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.1.0~preview.11-3"
-NATIVE_VERSION = "0.12.0~beta.3+hotstone.2-1"
+VERSION = "0.1.0~preview.12-5"
+NATIVE_VERSION = "0.12.0~beta.3+hotstone.3-1"
 NATIVE_NAME = f"libsshhs-server1_{NATIVE_VERSION}_amd64.deb"
-NATIVE_SHA256 = "9dc47559c0052c905ed6a51a45bb80537ef8f9650c5114b57730c74ddec7bbdb"
+NATIVE_SHA256 = "a1ddbe438e69c8cc350625902be2028132c931ea2ffac3c23b2ecbc68f52044f"
 BASELINE_NATIVE_NAME = "libsshhs-server1_0.12.0~beta.3-1_amd64.deb"
 BASELINE_HASHES = {
+    "hotstone-login_0.1.0~preview.12-4_amd64.deb": "92c6c397e3a458f048f56653c877f3497999f5a3201e5090790ad958a9ec05ca",
+    "hotstone-login_0.1.0~preview.12-3_amd64.deb": "506b2c52ba1cc5db9680cd3f51e2de69a28e3c03e05cf73d150cb05f742aa5d2",
+    "libsshhs-server1_0.12.0~beta.3+hotstone.2-1_amd64.deb": "9dc47559c0052c905ed6a51a45bb80537ef8f9650c5114b57730c74ddec7bbdb",
+    "hotstone-login_0.1.0~preview.12-2_amd64.deb": "813877d074541890cc392c6addd408cb01ff88e8fb0742c03623727d6e69c47a",
+    "hotstone-login_0.1.0~preview.12-1_amd64.deb": "b7386352eba77bc167d46e9f8d805abe7e5b6a08d3db6e77189b292a83557e55",
+    "hotstone-login_0.1.0~preview.11-3_amd64.deb": "2538f568a76c5100d5a3bb35c42d850b12a8798e1be966e3ee55bab28f149225",
     "hotstone-login_0.1.0~preview.11-2_amd64.deb": "48ef69c1d83a56f25fd397f6f28accec26a79423aacd5b360ddd31ec4dc6c630",
     "hotstone-login_0.1.0~preview.11-1_amd64.deb": "2ed0bc8981cf6f4ec8aa14cef59de8d5db5d82aa6529fb932831ddbacea5a79b",
     "hotstone-login_0.1.0~preview.10-1_amd64.deb": "3d4d2e82aaea367c4f699bcedcf2624702010e49a983effb2344c30121205cff",
@@ -147,7 +152,7 @@ class BundleTests(unittest.TestCase):
                         if isinstance(item, ast.Constant) and isinstance(item.value, str) and item.value != "putty"]
             self.assertNotRegex("\n".join(literals), forbidden, page.name)
         for path in [self.bundle / "README.md", self.bundle / "install.sh",
-                     self.bundle / "client/windows/windows-session-11-3.txt"]:
+                     self.bundle / "client/windows/windows-session-12-2.txt"]:
             self.assertNotRegex(path.read_text(encoding="utf-8"), forbidden, path.name)
 
     def test_build_result_names_versions_hashes_and_unsigned_preview_status(self):
@@ -156,7 +161,8 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(digest(self.archive), self.result["tar_sha256"])
         self.assertEqual(digest(self.app), self.result["deb_sha256"])
         self.assertIs(self.result["signed"], False)
-        self.assertIn("private", self.result["publication"].lower())
+        self.assertIn("pinned Windows helper", self.result["publication"])
+        self.assertIn("separate from APT", self.result["publication"])
 
     def test_tar_owner_modes_and_reproducible_timestamps(self):
         for member in self.members:
@@ -309,12 +315,26 @@ class BundleTests(unittest.TestCase):
                 result = subprocess.run(["sh", "-n", str(script)], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_packaged_windows_verifier_is_online_without_setup_prompts(self):
+        module = self.package / "usr/lib/hotstone-login/installer.py"
+        code = subprocess.check_output([sys.executable, "-I", "-B", str(module), "--windows-verifier"],
+                                       text=True, timeout=10)
+        helper = self.bundle / "client/windows/windows-session-12-2.txt"
+        self.assertIn("https://docs.libsshhs.org/guides/hotstone/" + helper.name, code)
+        self.assertIn(digest(helper).upper(), code)
+        self.assertIn("GetByteArrayAsync", code)
+        self.assertNotIn("Full path", code)
+        self.assertNotIn("Type READY", code)
+        self.assertNotIn("In A type R", code)
+        self.assertLess(code.index("-cne $pin"), code.index("-cne 'LOAD'"))
+        self.assertLess(code.index("-cne 'LOAD'"), code.index("::Create($s)"))
+
     def test_client_helpers_match_the_packaged_generator_in_both_languages(self):
         source = self.package / "usr/lib/hotstone-login"
         code = ("import json,sys\nsys.path.insert(0,sys.argv[1])\n"
                 "from setup_guidance import key_script\nfrom setup_i18n import set_language\n"
                 "from setup_windows import session_source\n"
-                "result={'client/windows/windows-session-11-3.txt':session_source()}\nfor platform in ('linux','macos'):\n"
+                "result={'client/windows/windows-session-12-2.txt':session_source()}\nfor platform in ('linux','macos'):\n"
                 " for language in ('de','en'):\n  set_language(language)\n"
                 "  for create in (True,False):\n"
                 "   suffix='.sh'\n"
@@ -360,7 +380,7 @@ class BundleTests(unittest.TestCase):
         script = self.bundle / "install.sh"
         help_result = self.bootstrap(script, "--help")
         self.assertEqual(help_result.returncode, 0, help_result.stderr)
-        self.assertIn("Preview 11-3", help_result.stdout)
+        self.assertIn("Preview 12-5", help_result.stdout)
         for args in (("--lang", "fr"), ("--lang=xx",), ("--lang",)):
             with self.subTest(args=args):
                 result = self.bootstrap(script, *args)

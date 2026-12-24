@@ -62,9 +62,17 @@ fn terminal_modes(bytes: &[u8]) -> bool {
 }
 
 fn encode_pty(terminal: &[u8], dimensions: [u32; 4], modes: &[u8]) -> Option<Vec<u8>> {
+    // The client ABI documents 1..255 printable bytes for the terminal name.
+    if !valid_name(terminal) {
+        return None;
+    }
+    encode_terminal(terminal, dimensions, modes)
+}
+
+fn encode_terminal(terminal: &[u8], dimensions: [u32; 4], modes: &[u8]) -> Option<Vec<u8>> {
     // An empty modes string requests the defaults. Encode an empty opcode list as TTY_OP_END.
     let modes = if modes.is_empty() { &[0] } else { modes };
-    if !(terminal.is_empty() || valid_name(terminal)) || !terminal_modes(modes) {
+    if !terminal_modes(modes) {
         return None;
     }
     let mut body = Vec::new();
@@ -76,14 +84,18 @@ fn encode_pty(terminal: &[u8], dimensions: [u32; 4], modes: &[u8]) -> Option<Vec
     Some(body)
 }
 
-/// A client without TERM, such as `ssh -tt` started by cron, sends an empty terminal name.
 pub(crate) fn pty_event(body: &[u8]) -> Result<Option<Vec<u8>>> {
     let mut f = Fields(body);
     let terminal = f.string()?;
     let dimensions = [f.number()?, f.number()?, f.number()?, f.number()?];
     let modes = f.string()?;
     f.end()?;
-    Ok(encode_pty(terminal, dimensions, modes))
+    // RFC 4254 6.2 carries the client's TERM value. OpenSSH sends an empty
+    // string when TERM is unset; accept it like OpenSSH sshd does.
+    if !terminal.is_empty() && !valid_name(terminal) {
+        return Ok(None);
+    }
+    Ok(encode_terminal(terminal, dimensions, modes))
 }
 
 /// C ABI. Pointers are borrowed only during client_add_session.
@@ -144,9 +156,6 @@ impl Request {
             None
         } else {
             let terminal = unsafe { CStr::from_ptr(r.terminal) }.to_bytes();
-            if terminal.is_empty() {
-                return Err(Error::Invalid);
-            }
             let modes = if r.modes_length == 0 {
                 &[][..]
             } else if r.modes.is_null() {
@@ -185,26 +194,52 @@ mod tests {
 
     #[test]
     fn server_pty_event_normalizes_only_empty_modes() {
-        let named = |terminal: &[u8], modes: &[u8]| {
+        let request = |modes: &[u8]| {
             let mut body = Vec::new();
-            string(&mut body, terminal);
+            string(&mut body, b"xterm");
             for value in [80, 24, 640, 480] {
                 number(&mut body, value);
             }
             string(&mut body, modes);
             body
         };
-        let request = |modes: &[u8]| named(b"xterm", modes);
         assert_eq!(pty_event(&request(&[])), Ok(Some(request(&[0]))));
-        assert_eq!(pty_event(&named(b"", &[])), Ok(Some(named(b"", &[0]))));
-        for terminal in [&b"two words"[..], b"x\0", b"\x1b[c", &[b'x'; 256]] {
-            assert_eq!(pty_event(&named(terminal, &[0])), Ok(None));
-        }
         for modes in [&[0][..], &[53, 0, 0, 0, 1, 0], &[161, 17, 18]] {
             let body = request(modes);
             assert_eq!(pty_event(&body), Ok(Some(body)));
         }
         assert_eq!(pty_event(&request(&[53, 0, 0])), Ok(None));
+    }
+
+    #[test]
+    fn server_pty_event_accepts_an_empty_terminal_name() {
+        let request = |terminal: &[u8]| {
+            let mut body = Vec::new();
+            string(&mut body, terminal);
+            for value in [80, 24, 0, 0] {
+                number(&mut body, value);
+            }
+            string(&mut body, &[0]);
+            body
+        };
+        assert_eq!(pty_event(&request(b"")), Ok(Some(request(b""))));
+        assert_eq!(pty_event(&request(b"dumb")), Ok(Some(request(b"dumb"))));
+        assert_eq!(pty_event(&request(b"x term")), Ok(None));
+        assert_eq!(pty_event(&request(&[b'x'; 256])), Ok(None));
+        assert_eq!(encode_pty(b"", [80, 24, 0, 0], &[]), None);
+    }
+
+    #[test]
+    fn server_pty_event_rejects_incomplete_requests() {
+        let request = |modes: &[u8]| {
+            let mut body = Vec::new();
+            string(&mut body, b"xterm");
+            for value in [80, 24, 640, 480] {
+                number(&mut body, value);
+            }
+            string(&mut body, modes);
+            body
+        };
         let mut incomplete = request(&[]);
         incomplete.pop();
         assert_eq!(pty_event(&incomplete), Err(Error::Protocol));
@@ -234,9 +269,6 @@ mod tests {
             r.modes_length = 1;
             assert_eq!(session.add_session(&r, 1024), Err(Error::Invalid));
             r.modes_length = 0;
-            r.terminal = c"".as_ptr();
-            assert_eq!(session.add_session(&r, 1024), Err(Error::Invalid));
-            r.terminal = c"xterm".as_ptr();
             assert_eq!(session.set_sftp(), Err(Error::Invalid));
             for _ in 1..crate::multiplex::MAX_CHANNELS {
                 session.add_session(&r, 1024).unwrap();

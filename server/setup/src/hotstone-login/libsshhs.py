@@ -72,6 +72,7 @@ class Library:
         bind("key_sign", C.c_int32, ptr, C.c_char_p, C.c_size_t, C.POINTER(C.c_ubyte))
         bind("key_free", None, ptr)
         if role == "server":
+            bind("set_security_key", C.c_int32, ptr, C.c_char_p, C.c_size_t, C.c_uint32)
             bind("set_session_handler", C.c_int32, ptr, C.c_uint32)
             bind("set_forward_endpoint", C.c_int32, ptr, C.c_uint32, C.c_char_p, C.c_size_t, C.c_uint32)
         else:
@@ -100,7 +101,7 @@ class Library:
             handle.value = None
 
     def run(self, user, host_public, user_public, read, write, sign, event_handler, *,
-            requests=(), sftp=False, window=65536, policy=None, forward=None, banner=None):
+            requests=(), sftp=False, window=65536, policy=None, forward=None, banner=None, security_key_application=None):
         """Drive one accepted or connected transport. write delivers the full block.
 
         For client session channels supply Request objects. For a server, accept
@@ -142,6 +143,9 @@ class Library:
             service = b"forward" if forward is not None else (b"sftp" if sftp else None)
             cfg = Config(C.sizeof(Config), user.encode(), service,
                          KEY.from_buffer_copy(host_public), KEY.from_buffer_copy(user_public), 1)
+            if security_key_application is not None:
+                app = security_key_application
+                checked(self.set_security_key(ctx, app, len(app), 1), "security key with user verification")
             checked(self.start(ctx, C.byref(cfg)), "start")
             event = Event()
             shown = 0

@@ -1,12 +1,12 @@
 use crate::profile::Kex;
 use crate::session::{Error, Result};
 use crate::wire::string;
+use chacha20::ChaCha20Rng;
 use ml_kem::{ml_kem_768 as ml, Decapsulate, KeyExport};
 use openssl::derive::Deriver;
 use openssl::pkey::{Id, PKey, Private};
 use openssl::rand::rand_priv_bytes;
 use openssl::sha::{sha256, sha512};
-use chacha20::ChaCha20Rng;
 use rand_core::SeedableRng;
 use sntrup::sntrup761 as ntru;
 use zeroize::Zeroizing;

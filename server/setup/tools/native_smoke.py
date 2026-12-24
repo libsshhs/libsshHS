@@ -43,7 +43,7 @@ def version(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--package", type=Path, default=ROOT / "vendor/libsshhs-server1_0.12.0~beta.3+hotstone.2-1_amd64.deb")
+    parser.add_argument("--package", type=Path, default=ROOT / "vendor/libsshhs-server1_0.12.0~beta.3+hotstone.3-1_amd64.deb")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "test-results")
     args = parser.parse_args(argv)
     if os.getuid() == 0:

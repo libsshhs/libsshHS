@@ -15,7 +15,7 @@ import secrets
 import stat
 
 from setup_config import STATE
-from setup_system import ctl, save, write
+from setup_system import ctl, write
 
 UNITS = ("ssh.service", "ssh.socket")
 EXECUTABLES = ("/usr/sbin/sshd", "/usr/lib/openssh/sshd-auth", "/usr/lib/openssh/sshd-session",

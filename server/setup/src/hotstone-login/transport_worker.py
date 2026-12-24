@@ -79,7 +79,8 @@ def main():
     # All imports and native loading complete before receiving peer protocol data.
     install()
     try:
-        native.run(spec['user'], host, login, read, write, sign, event, policy=policy)
+        native.run(spec['user'], host, login, read, write, sign, event, policy=policy,
+                   security_key_application=spec['sk_application'].encode('ascii') if spec.get('sk_application') else None)
     except EOFError:
         pass
     except SSHError as error:

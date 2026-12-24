@@ -4,12 +4,16 @@ use std::ffi::{c_char, c_void};
 /// Pass a live context, a NUL-terminated account name and a readable 32-byte public key.
 #[no_mangle]
 pub unsafe extern "C" fn libsshHS_server_add_session_account(
-    ctx: *mut sshhs_core::session::Session, user: *const c_char, key: *const [u8; 32],
+    ctx: *mut sshhs_core::session::Session,
+    user: *const c_char,
+    key: *const [u8; 32],
 ) -> i32 {
     let (Some(ctx), Some(key)) = (unsafe { ctx.as_mut() }, unsafe { key.as_ref() }) else {
         return sshhs_core::session::Error::Invalid as i32;
     };
-    if user.is_null() { return sshhs_core::session::Error::Invalid as i32; }
+    if user.is_null() {
+        return sshhs_core::session::Error::Invalid as i32;
+    }
     let name = unsafe { std::ffi::CStr::from_ptr(user) }.to_bytes();
     ctx.add_account(name, *key).map_or_else(|e| e as i32, |_| 0)
 }
@@ -17,9 +21,15 @@ pub unsafe extern "C" fn libsshHS_server_add_session_account(
 /// # Safety
 /// Pass null or a live server context.
 #[no_mangle]
-pub unsafe extern "C" fn libsshHS_server_set_session_handler(ctx: *mut sshhs_core::session::Session, window: u32) -> i32 {
-    let Some(ctx) = (unsafe { ctx.as_mut() }) else { return sshhs_core::session::Error::Invalid as i32; };
-    ctx.set_session_handler(window).map_or_else(|e| e as i32, |_| 0)
+pub unsafe extern "C" fn libsshHS_server_set_session_handler(
+    ctx: *mut sshhs_core::session::Session,
+    window: u32,
+) -> i32 {
+    let Some(ctx) = (unsafe { ctx.as_mut() }) else {
+        return sshhs_core::session::Error::Invalid as i32;
+    };
+    ctx.set_session_handler(window)
+        .map_or_else(|e| e as i32, |_| 0)
 }
 
 /// # Safety
@@ -100,28 +110,38 @@ pub unsafe extern "C" fn libsshHS_server_free(context: *mut c_void) {
 /// Pass a live server handle and zero or one readable numeric IP address.
 #[no_mangle]
 pub unsafe extern "C" fn libsshHS_server_set_remote_forward(
-    ctx: *mut sshhs_core::session::Session, extra: *const u8, len: usize,
+    ctx: *mut sshhs_core::session::Session,
+    extra: *const u8,
+    len: usize,
 ) -> i32 {
     use sshhs_core::session::Error;
-    let Some(ctx) = (unsafe { ctx.as_mut() }) else { return Error::Invalid as i32; };
+    let Some(ctx) = (unsafe { ctx.as_mut() }) else {
+        return Error::Invalid as i32;
+    };
     let address = if len == 0 {
         None
     } else {
-        if extra.is_null() || len > 45 { return Error::Invalid as i32; }
+        if extra.is_null() || len > 45 {
+            return Error::Invalid as i32;
+        }
         let bytes = unsafe { std::slice::from_raw_parts(extra, len) };
         let Some(address) = std::str::from_utf8(bytes).ok().and_then(|s| s.parse().ok()) else {
             return Error::Invalid as i32;
         };
         Some(address)
     };
-    ctx.set_remote_forward(address).map_or_else(|e| e as i32, |_| 0)
+    ctx.set_remote_forward(address)
+        .map_or_else(|e| e as i32, |_| 0)
 }
 /// # Safety
 /// Pass null or a live server handle.
 #[no_mangle]
-pub unsafe extern "C" fn libsshHS_server_set_agent_forward(ctx: *mut sshhs_core::session::Session) -> i32 {
-    let Some(ctx) = (unsafe { ctx.as_mut() }) else { return sshhs_core::session::Error::Invalid as i32; };
+pub unsafe extern "C" fn libsshHS_server_set_agent_forward(
+    ctx: *mut sshhs_core::session::Session,
+) -> i32 {
+    let Some(ctx) = (unsafe { ctx.as_mut() }) else {
+        return sshhs_core::session::Error::Invalid as i32;
+    };
     ctx.set_agent_forward().map_or_else(|e| e as i32, |_| 0)
 }
 sshhs_core::endpoint_api!(libsshHS_server_set_forward_endpoint);
-

@@ -6,6 +6,47 @@ import os
 import select
 import struct
 import sys
+from pathlib import Path
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from login_keys import fingerprint
+
+
+def login_banner(server, host_key, user):
+    def display(value):
+        return "".join(ch if ch.isprintable() else "\ufffd" for ch in value)
+
+    template = Path(__file__).with_name("login_banner.txt").read_text(encoding="ascii")
+    verified = fingerprint(Ed25519PublicKey.from_public_bytes(host_key))
+    return template.format(display(server), verified, display(user))
+
+
+class ServerBanner:
+    """Write RFC 4252 banner text from the server to stderr without terminal controls.
+
+    show() receives each newly arrived part of the banner. Line breaks and tabs
+    remain; every other control or invisible formatting character becomes U+FFFD,
+    so the server cannot move the cursor, retitle the window or hide text.
+    """
+
+    def __init__(self, raw):
+        self.newline = "\r\n" if raw else "\n"
+        self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+
+    @staticmethod
+    def clean(text):
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        return "".join(ch if ch in "\n\t" or ch.isprintable() else "�" for ch in text)
+
+    def show(self, data):
+        text = self.clean(self.decoder.decode(data))
+        if not text:
+            return
+        if not text.endswith("\n"):
+            text += "\n"  # Keep the session's own output on a separate line.
+        sys.stderr.buffer.write(text.replace("\n", self.newline).encode("utf-8"))
+        sys.stderr.buffer.flush()
 
 
 @contextlib.contextmanager
@@ -43,8 +84,9 @@ def raw_terminal(enabled):
 
 
 class Console:
-    def __init__(self, sock, pty):
+    def __init__(self, sock, pty, login=None):
         self.sock, self.pty = sock, pty
+        self.login = login if sys.stdin.isatty() and sys.stdout.isatty() else None
         self.size = self.dimensions()
         self.pending = b""
         self.eof = False
@@ -98,7 +140,14 @@ class Console:
         return os.read(sys.stdin.fileno(), limit)
 
     def event(self, kind, ident, data):
-        if kind in (15, 16):
+        if kind == 39 and self.login is not None:  # CHANNEL_STARTED, after authentication and shell acceptance.
+            banner = login_banner(*self.login)
+            if self.pty or os.name == "nt":
+                banner = banner.replace("\n", "\r\n")
+            sys.stdout.buffer.write(banner.encode("utf-8"))
+            sys.stdout.buffer.flush()
+            self.login = None
+        elif kind in (15, 16):
             output = (sys.stdout if kind == 15 else sys.stderr).buffer
             output.write(data)
             output.flush()

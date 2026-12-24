@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import stat
-import subprocess as sp
 import tempfile
 from setup_runtime import run
 from setup_i18n import tr

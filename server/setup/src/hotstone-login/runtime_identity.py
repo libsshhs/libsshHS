@@ -199,4 +199,4 @@ if __name__ == '__main__':
         require_package_change_safe()
     except Exception as error:
         print(str(error), file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(1) from None

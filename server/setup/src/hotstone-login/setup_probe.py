@@ -13,7 +13,7 @@ import threading
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from setup_config import Settings, banner_template
-from login_keys import generate, fingerprint, public_file
+from login_keys import generate, fingerprint
 
 
 @contextmanager

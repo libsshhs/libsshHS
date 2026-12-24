@@ -28,7 +28,7 @@ class ProcessInfo(C.Structure):
     _fields_ = [("process", W.HANDLE), ("thread", W.HANDLE), ("pid", W.DWORD), ("tid", W.DWORD)]
 
 
-def test_console(command):
+def test_console(command, *, interaction=None, expected_status=0):
     kernel = C.WinDLL("kernel32", use_last_error=True)
     ptr, size = C.c_void_p, C.c_size_t
     for name, result, args in (
@@ -88,29 +88,36 @@ def test_console(command):
         kernel.CloseHandle(process.thread)
         stack.callback(kernel.CloseHandle, process.process)
 
+        seen = bytearray()
+        cursor = 0
         def expect(text):
-            seen = bytearray()
+            nonlocal cursor
             deadline = time.monotonic() + 8
-            while text not in seen:
+            while (position := seen.find(text, cursor)) < 0:
                 try:
                     chunk = output.get(timeout=max(.01, deadline - time.monotonic()))
                 except queue.Empty:
                     raise AssertionError((text, bytes(seen))) from None
                 assert chunk is not None, (text, bytes(seen))
                 seen.extend(chunk)
+            cursor = position + len(text)
         try:
-            expect(b">")  # ConPTY may encode the trailing prompt space as a cursor move.
-            os.write(keyboard, b"size\r")
-            expect(b"80x24")
-            assert kernel.ResizePseudoConsole(console, Coord(101, 37)) == 0
-            time.sleep(.15)
-            os.write(keyboard, b"size\r")
-            expect(b"101x37")
-            os.write(keyboard, b"exit\r")
+            if interaction is None:
+                expect(b">")  # ConPTY may encode the trailing prompt space as a cursor move.
+                os.write(keyboard, b"size\r")
+                expect(b"80x24")
+                assert kernel.ResizePseudoConsole(console, Coord(101, 37)) == 0
+                time.sleep(.15)
+                os.write(keyboard, b"size\r")
+                expect(b"101x37")
+                os.write(keyboard, b"exit\r")
+            else:
+                interaction(expect, lambda data: os.write(keyboard, data))
             assert kernel.WaitForSingleObject(process.process, 5000) == 0
             code = W.DWORD()
             checked(kernel.GetExitCodeProcess(process.process, C.byref(code)))
-            assert code.value == 0, code.value
+            assert code.value == expected_status, code.value
+            return bytes(seen)
         finally:
             if kernel.WaitForSingleObject(process.process, 0) != 0:
                 kernel.TerminateProcess(process.process, 1)
@@ -131,6 +138,8 @@ if __name__ == "__main__":
             try:
                 assert sys.stdin.isatty() and sys.stdout.isatty()
                 sys.argv = sys.argv[2:]
+                if sys.argv[0] == "--native":
+                    sys.exit(subprocess.run(sys.argv[1:], stdin=keyboard, stdout=screen, stderr=errors).returncode)
                 runpy.run_path(sys.argv[0], run_name="__main__")
             finally:
                 sys.stdin, sys.stdout, sys.stderr = original

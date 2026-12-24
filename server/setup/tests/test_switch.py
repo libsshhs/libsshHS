@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "hotstone-login"))
+from setup_config import SOCKET
 import setup_switch as switch
 from setup_switch import session as real_session
 from setup_i18n import set_language
@@ -38,7 +39,7 @@ class FakeSystemd:
         self.states = {
             "ssh.service": {"enabled": "enabled", "active": True},
             "ssh.socket": {"enabled": "enabled", "active": True},
-            switch.SOCKET: {"enabled": "enabled", "active": True},
+            SOCKET: {"enabled": "enabled", "active": True},
             switch.SERVICE: {"enabled": "enabled", "active": True},
             switch.RESTORE: {"enabled": "disabled", "active": False},
             switch.TIMER: {"enabled": "static", "active": False},
@@ -95,10 +96,10 @@ class FakeSystemd:
     def detect(self):
         self.trace.append(("detect",))
         result = []
-        for unit in ("ssh.service", "ssh.socket", switch.SOCKET):
+        for unit in ("ssh.service", "ssh.socket", SOCKET):
             state = self.states[unit]
-            result.append({"name": unit, "software": "HotStone" if unit == switch.SOCKET else "OpenSSH",
-                           "supported": unit not in self.unsupported and unit != switch.SOCKET,
+            result.append({"name": unit, "software": "HotStone" if unit == SOCKET else "OpenSSH",
+                           "supported": unit not in self.unsupported and unit != SOCKET,
                            "enabled": state["enabled"] in ("enabled", "enabled-runtime"),
                            "active": state["active"]})
         return {"services": result + deepcopy(self.extra)}

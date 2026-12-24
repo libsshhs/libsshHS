@@ -13,12 +13,12 @@ from setup_config import ACTIVE, BANNER, CONFIG, SOCKET, Settings
 from setup_system import ctl, unit_state
 from setup_guidance import destination, key_script, remote_host
 import setup_windows
-from setup_i18n import get_language, set_language, tr
+from setup_i18n import get_language, tr
 from setup_ui import Navigation
 from setup_users import AccountPlan, has_admin, list_accounts, plan_existing, validate_plan
 from setup_detection import OPENSSH_UNITS, detect_ssh, unit_blockers
 from setup_account import public_key
-from login_keys import fingerprint
+from login_keys import fingerprint, check_login_mode
 
 def bound(address, port):
     value = f"[{address}]:{port}" if ":" in address else f"{address}:{port}"
@@ -376,26 +376,50 @@ def key_step(ui, draft, inspect):
             tr("Der private Schlüssel und seine Passphrase bleiben auf deinem lokalen Rechner.",
                "1. Keep the private key and its passphrase on this PC."),
             tr("Öffne dort ein zweites Terminal. Dieses Serverfenster bleibt geöffnet.",
-               "2. In A choose 1 for a new key, or 2 if you already created one."),
+               "2. In A choose your login method. USB options require Windows."),
             tr("   Drücke Enter und warte auf die nächste Anleitung.",
                "   Press Enter. Wait for the instructions for your PC.")])
-        choices = [("1", tr("Neuen Ed25519-Schlüssel auf meinem Rechner erzeugen", "Generate a new Ed25519 key on my computer")),
-                   ("2", tr("Vorhandenen Schlüssel auf meinem Rechner verwenden", "Use an existing key on my computer"))]
-        if not draft.account.create and Path(settings.authorized_key).is_file():
-            choices.append(("3", tr("Bisherigen HotStone-Anmeldeschlüssel beibehalten", "Keep the existing HotStone login key")))
+        windows = settings.terminal == "windows"
+        choices = [("1", tr("Neuer Ed25519-Schlüssel auf meinem Rechner", "New Ed25519 file on this PC")),
+                   ("2", tr("Vorhandener Ed25519-Schlüssel", "Existing Ed25519 file on this PC"))]
+        if windows:
+            choices += [("3", tr("FIDO2-USB-Schlüssel einrichten / PIN + Berührung",
+                                  "Set up a FIDO2 USB key / PIN + touch")),
+                        ("4", tr("Vorhandener HotStone-FIDO2-Schlüssel / PIN + Berührung",
+                                  "Existing HotStone FIDO2 key / PIN + touch"))]
+        default = None
+        if (not draft.account.create and Path(settings.authorized_key).is_file()
+                and (windows or not settings.require_fido2)):
+            default = str(len(choices) + 1)
+            choices.append((default, tr("Bisherigen HotStone-Schlüssel beibehalten", "Keep the current login key")
+                            + (" / FIDO2" if settings.require_fido2 else " / Ed25519")))
         source = ""
-        mode = ui.choose(choices, default="3" if len(choices) == 3 else None)
+        mode = ui.choose(choices, default=default)
+        keep = mode == default
+        fido2 = settings.require_fido2 if keep else mode in ("3", "4")
         retry_reason = ""
         if settings.terminal == "windows":
             if not windows_ready:
                 setup_windows.prepare_session(ui)
                 windows_ready = True
-            source = setup_windows.key_page(ui, mode)
+            page = ("keep-sk" if fido2 else "3") if keep else {"3": "new-sk", "4": "existing-sk"}.get(mode, mode)
+            source = setup_windows.key_page(ui, page)
+            if fido2 and not keep:
+                while source.upper() not in ("R", "M"):
+                    try:
+                        selected = public_key(source.encode())
+                        check_login_mode(selected, True)
+                        break
+                    except ValueError:
+                        source = setup_windows.retry_fido_paste(ui, source)
+                if source.upper() == "M":
+                    continue
             if source.upper() == "R":
                 windows_ready = False
-                retry_reason = "Reopen PowerShell. Choose 2 if you have already made your key."
+                retry_reason = ("Reopen PowerShell. Choose 4 if you already made your FIDO2 key." if fido2 else
+                                "Reopen PowerShell. Choose 2 if you have already made your key.")
                 continue
-        elif mode != "3":
+        elif not keep:
             ui.log_view(key_script(settings.terminal, mode == "1"),
                         tr("Fenster A    P für Kopieransicht", "Window A    Press P to show the block for copying"), syntax=True)
             ui.page(4, tr("Öffentlichen Schlüssel einfügen", "Transfer your public key"), [
@@ -412,16 +436,21 @@ def key_step(ui, draft, inspect):
                             help_text=tr("Nur die vollständige öffentliche .pub-Zeile. Die Eingabe ist vorsorglich verborgen, damit ein versehentlich eingefügter privater Schlüssel nicht angezeigt wird.",
                                          "Only the complete public .pub line. Input is hidden so an accidentally pasted private key is not displayed.")).strip()
         try:
-            if mode != "3" and not source:
+            if not keep and not source:
                 raise ValueError("Missing public key.")
+            if not keep and not fido2:
+                selected = public_key(source.encode())
+                check_login_mode(selected, False)
             if draft.account.create:
-                comparison = {"client": fingerprint(public_key(source.encode())), "previous": ""}
+                comparison = {"client": fingerprint(selected), "previous": ""}
             else:
                 comparison = inspect(pwd.getpwnam(settings.user), settings, source)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             source = ""
             retry_reason = tr("Bitte den öffentlichen Ed25519-Schlüssel erneut prüfen.",
                               "[STOP] Key check failed. Choose 2 to retry with your existing PC key.")
+            if fido2:
+                retry_reason = "[STOP] Server account key check failed. Check account access and the saved key."
             ui.notice(retry_reason)
             continue
         verification = [
@@ -441,6 +470,14 @@ def key_step(ui, draft, inspect):
                    "New logins will then use the newly selected key.")])
             if not ui.yes(tr("Den bisherigen Schlüssel ersetzen?", "Replace the previous key?"), False):
                 continue
+        if settings.require_fido2 and not fido2:
+            ui.page(4, "Change login protection", [
+                "1. In A check your choice. This change removes the FIDO2 requirement.",
+                "2. Press Enter to go back. Choose Yes only to use a software key."])
+            if not ui.yes("Remove required FIDO2 verification?", False):
+                continue
+        draft.settings = replace(settings, require_fido2=fido2,
+                                 auth_timeout=max(90, settings.auth_timeout) if fido2 else settings.auth_timeout)
         draft.source, draft.comparison = source, comparison
         return
 
@@ -510,14 +547,14 @@ def service_step(ui, draft):
             details.append(tr("Der lokale Unix-Socket bleibt erhalten.", "The local Unix socket stays available."))
     ui.page(5, tr("OpenSSH-Zugang", "Plan your OpenSSH access"), details)
     help_text = tr("F3 zeigt die Hilfe. Erkennung anhand laufender Prozesse und systemd-Dienste.\n"
-                   "HotStone bietet derzeit einen konfigurierten Linux-Benutzer mit Ed25519-Anmeldung.\n"
+                   "HotStone bietet derzeit einen konfigurierten Linux-Benutzer mit Ed25519- oder FIDO2-Anmeldung.\n"
                    "Vor dem Deaktivieren von OpenSSH müssen weitere Nutzer, Automationen und Tunnel berücksichtigt werden.\n"
                    "Für alleinigen Fernzugang empfehlen wir ausdrücklich [security].admin_networks in server.toml.\n"
                    "Die Liste reserviert zwei Anmeldeplätze für bekannte Netze, auch bei unbekannten Nachbarn im selben IPv6-Netz.\n"
                    "source_ipv6_prefix_length steuert die IPv6-Quellgruppen (Standard 48; 1 bis 128).\n"
                    "Die Liste ersetzt weder die Schlüsselprüfung noch die Firewall; sie wird nicht automatisch befüllt.",
                    "F3 shows help. Detection uses running processes and systemd services.\n"
-                   "HotStone currently serves one configured Linux user with Ed25519 authentication.\n"
+                   "HotStone currently serves one configured Linux user with Ed25519 or FIDO2 authentication.\n"
                    "Before deactivating OpenSSH, account for other users, automations and tunnels.\n"
                    "For sole remote access, explicitly configure [security].admin_networks in server.toml.\n"
                    "The list reserves two admission slots for known networks, even with unknown neighbors in the same IPv6 network.\n"
@@ -646,7 +683,8 @@ def review_step(ui, draft, force_check=False):
         f"   Linux           {settings.user}   " + (tr("neu", "new") if account.create else tr("vorhanden", "existing")) + " / " + privileges,
         f"   HotStone        {settings.address}    TCP {settings.port}",
         "   PC              " + (settings.destination or tr("nur lokal", "local only")) + " / " + settings.terminal,
-        tr("   Anmeldeschlüssel  Ed25519", "   Login key       Ed25519"),
+        (tr("   Anmeldeschlüssel  FIDO2 / PIN + Berührung", "   Login key       FIDO2 / PIN + touch")
+         if settings.require_fido2 else tr("   Anmeldeschlüssel  Ed25519", "   Login key       Ed25519")),
         "   " + draft.comparison["client"],
         "   SFTP            " + on(settings.sftp) + "     " + tr("Autostart", "Start at boot") + "    " + on(settings.autostart),
         "   Banner          " + banner,

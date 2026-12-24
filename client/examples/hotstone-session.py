@@ -1,21 +1,21 @@
 """Interactive session example using a pinned host key and an OpenSSH Ed25519 identity."""
 import argparse
-import codecs
-import contextlib
 import ctypes as C
 import getpass
 import os
 import runpy
-import select
 import socket
-import struct
 import sys
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-api = runpy.run_path(str(Path(__file__).with_name("hotstone-sk-client.py")))
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE if (HERE / "hotstone_console.py").is_file() else HERE.parent / "login"))
+from hotstone_console import Console, ServerBanner, raw_terminal
+
+api = runpy.run_path(str(HERE / "hotstone-sk-client.py"))
 
 
 class Request(C.Structure):
@@ -34,9 +34,14 @@ class DirectoryChannel:
         self.depth = depth
 
 
-def drive(library, user, host, key, requests, read, write, handle, window=32768):
+def drive(library, user, host, key, requests, read, write, handle, window=32768, banner=None):
     lib = api["load_api"](library)
     lib.libsshHS_client_add_session.argtypes = [C.c_void_p, C.POINTER(Request), C.c_uint32]
+    try:
+        auth_banner = lib.libsshHS_client_auth_banner
+        auth_banner.restype, auth_banner.argtypes = C.c_void_p, [C.c_void_p, C.POINTER(C.c_size_t)]
+    except AttributeError:  # Libraries released before the banner accessor.
+        auth_banner = None
     key_type, config_type = api["KEY"], api["Config"]
     public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     cfg = config_type(C.sizeof(config_type), user.encode(), None,
@@ -59,8 +64,16 @@ def drive(library, user, host, key, requests, read, write, handle, window=32768)
         if lib.libsshHS_client_configure(ctx, C.byref(policy)) or lib.libsshHS_client_start(ctx, C.byref(cfg)):
             raise ValueError("Invalid SSH configuration")
         event = api["Event"]()
+        shown = 0
         while True:
             kind = lib.libsshHS_client_next(ctx, C.byref(event))
+            if banner is not None and auth_banner is not None:
+                # RFC 4252 text from the server, also available before a refusal.
+                length = C.c_size_t()
+                data = auth_banner(ctx, C.byref(length))
+                if data and length.value > shown:
+                    banner(C.string_at(data + shown, length.value - shown))
+                    shown = length.value
             if kind == 0:
                 return
             if kind < 0:
@@ -81,127 +94,6 @@ def drive(library, user, host, key, requests, read, write, handle, window=32768)
                 raise RuntimeError(f"Invalid application reply to event {kind}")
     finally:
         lib.libsshHS_client_free(ctx)
-
-
-@contextlib.contextmanager
-def raw_terminal(enabled):
-    if not enabled or not sys.stdin.isatty():
-        yield
-    elif os.name == "nt":
-        import msvcrt
-        from ctypes import wintypes
-        kernel = C.WinDLL("kernel32", use_last_error=True)
-        kernel.GetConsoleMode.argtypes = [wintypes.HANDLE, C.POINTER(wintypes.DWORD)]
-        kernel.SetConsoleMode.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-        with contextlib.ExitStack() as stack:
-            for stream, clear, flags in ((sys.stdin, 7, 0x200), (sys.stdout, 0, 4)):
-                if not stream.isatty():
-                    continue
-                handle = msvcrt.get_osfhandle(stream.fileno())
-                previous = wintypes.DWORD()
-                if not kernel.GetConsoleMode(handle, C.byref(previous)):
-                    raise C.WinError(C.get_last_error())
-                if not kernel.SetConsoleMode(handle, previous.value & ~clear | flags):
-                    raise C.WinError(C.get_last_error())
-                stack.callback(kernel.SetConsoleMode, handle, previous.value)
-            yield
-    else:
-        import termios
-        import tty
-        fd = sys.stdin.fileno()
-        old = termios.tcgetattr(fd)
-        try:
-            tty.setraw(fd)
-            yield
-        finally:
-            termios.tcsetattr(fd, termios.TCSADRAIN, old)
-
-
-class Console:
-    def __init__(self, sock, pty):
-        self.sock, self.pty = sock, pty
-        self.size = self.dimensions()
-        self.pending = b""
-        self.eof = False
-        self.status = 255
-        if os.name == "nt":
-            import msvcrt
-            from ctypes import wintypes
-            self.input_handle = msvcrt.get_osfhandle(sys.stdin.fileno())
-            self.kernel = C.WinDLL("kernel32", use_last_error=True)
-            self.kernel.GetFileType.argtypes = [wintypes.HANDLE]
-            self.kernel.PeekNamedPipe.argtypes = [wintypes.HANDLE, C.c_void_p, wintypes.DWORD, C.c_void_p,
-                                                  C.POINTER(wintypes.DWORD), C.c_void_p]
-            self.pipe = self.kernel.GetFileType(self.input_handle) == 3
-            self.decoder = codecs.getincrementaldecoder("utf-16-le")(errors="replace")
-
-    @staticmethod
-    def dimensions():
-        try:
-            return tuple(os.get_terminal_size(sys.stdout.fileno()))
-        except OSError:
-            return (80, 24)
-
-    def read_keyboard(self):
-        """Return at most one available chunk; an empty chunk marks EOF."""
-        limit = 4096
-        if os.name != "nt":
-            if not select.select([sys.stdin], [], [], 0)[0]:
-                return None
-        elif sys.stdin.isatty():
-            import msvcrt
-            if not msvcrt.kbhit():
-                return None
-            key = msvcrt.getwch()
-            if key in ("\0", "\xe0"):
-                # The Windows CRT reports navigation keys as two-character scan codes.
-                return {71: b"\x1b[H", 72: b"\x1b[A", 73: b"\x1b[5~", 75: b"\x1b[D",
-                        77: b"\x1b[C", 79: b"\x1b[F", 80: b"\x1b[B", 81: b"\x1b[6~",
-                        82: b"\x1b[2~", 83: b"\x1b[3~"}.get(ord(msvcrt.getwch()))
-            text = self.decoder.decode(key.encode("utf-16-le", errors="surrogatepass"))
-            return text.encode("utf-8") if text else None
-        elif self.pipe:
-            from ctypes import wintypes
-            available = wintypes.DWORD()
-            if not self.kernel.PeekNamedPipe(self.input_handle, None, 0, None, C.byref(available), None):
-                if C.get_last_error() in (109, 232):  # closed pipe
-                    return b""
-                raise C.WinError(C.get_last_error())
-            if not available.value:
-                return None
-            limit = min(limit, available.value)
-        return os.read(sys.stdin.fileno(), limit)
-
-    def event(self, kind, ident, data):
-        if kind in (15, 16):
-            output = (sys.stdout if kind == 15 else sys.stderr).buffer
-            output.write(data)
-            output.flush()
-            return struct.pack(">I", len(data)) if data else b""
-        elif kind == 38:
-            channel, capacity, _ = struct.unpack(">III", data)
-            while True:
-                size = self.dimensions()
-                if self.pty and self.size != size:
-                    self.size = size
-                    return struct.pack(">B5I", 4, channel, *size, 0, 0)
-                if not self.pending and not self.eof:
-                    chunk = self.read_keyboard()
-                    if chunk == b"":
-                        self.eof = True
-                        return struct.pack(">BI", 3, channel)
-                    if chunk:
-                        self.pending = chunk
-                if self.pending and capacity:
-                    chunk, self.pending = self.pending[:capacity], self.pending[capacity:]
-                    return struct.pack(">BI", 2, channel) + chunk
-                if select.select([self.sock], [], [], .02)[0]:
-                    return b"\x01"
-        elif kind == 40:
-            print(f"SSH request refused: {data.decode('ascii')}", file=sys.stderr)
-        elif kind == 17 and data:
-            self.status = int.from_bytes(data, "big")
-        return b""
 
 
 def main():
@@ -228,11 +120,13 @@ def main():
     pty = args.pty if args.pty is not None else kind == 1 and sys.stdin.isatty() and sys.stdout.isatty()
     with socket.create_connection((args.host, args.port)) as sock, raw_terminal(pty):
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        console = Console(sock, pty)
+        login = (args.host, host_key, args.user) if kind == 1 else None
+        console = Console(sock, pty, login)
         request = Request(service=kind, argument=arg.encode() if arg is not None else None,
                           terminal=(os.environ.get("TERM") or "xterm").encode() if pty else None,
                           columns=console.size[0], rows=console.size[1])
-        drive(args.library, args.user, host_key, key, [request], sock.recv, sock.sendall, console.event)
+        drive(args.library, args.user, host_key, key, [request], sock.recv, sock.sendall, console.event,
+              banner=ServerBanner(pty or os.name == "nt").show)
         return console.status
 
 

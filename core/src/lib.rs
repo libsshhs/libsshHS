@@ -20,6 +20,12 @@ pub mod sftp;
 mod subsystem;
 mod traffic;
 mod transport;
+#[cfg(all(windows, feature = "windows-client-auth"))]
+mod windows_auth;
+#[cfg(all(windows, feature = "windows-client-auth"))]
+mod windows_keys;
+#[cfg(all(windows, feature = "windows-client-auth"))]
+mod windows_socks;
 mod wire;
 
 use session::Session;
@@ -34,12 +40,22 @@ macro_rules! endpoint_api {
         /// # Safety
         /// Pass a live role context and length readable endpoint bytes.
         #[no_mangle]
-        pub unsafe extern "C" fn $set(ctx: *mut $crate::session::Session, kind: u32,
-            name: *const u8, length: usize, port: u32) -> i32 {
-            let Some(ctx) = (unsafe { ctx.as_mut() }) else { return $crate::session::Error::Invalid as i32; };
-            if name.is_null() || !(1..=1024).contains(&length) { return $crate::session::Error::Invalid as i32; }
+        pub unsafe extern "C" fn $set(
+            ctx: *mut $crate::session::Session,
+            kind: u32,
+            name: *const u8,
+            length: usize,
+            port: u32,
+        ) -> i32 {
+            let Some(ctx) = (unsafe { ctx.as_mut() }) else {
+                return $crate::session::Error::Invalid as i32;
+            };
+            if name.is_null() || !(1..=1024).contains(&length) {
+                return $crate::session::Error::Invalid as i32;
+            }
             let name = unsafe { std::slice::from_raw_parts(name, length) };
-            ctx.set_endpoint(kind, name, port).map_or_else(|e| e as i32, |_| 0)
+            ctx.set_endpoint(kind, name, port)
+                .map_or_else(|e| e as i32, |_| 0)
         }
     };
 }
@@ -140,7 +156,10 @@ macro_rules! role_api {
         /// # Safety
         /// Pass a live context and writable space for the five ABI 1 output fields.
         #[no_mangle]
-        pub unsafe extern "C" fn $info(ctx: *const Session, out: *mut $crate::profile::LegacyInfo) -> i32 {
+        pub unsafe extern "C" fn $info(
+            ctx: *const Session,
+            out: *mut $crate::profile::LegacyInfo,
+        ) -> i32 {
             let Some(ctx) = (unsafe { ctx.as_ref() }) else {
                 return Error::Invalid as i32;
             };
@@ -148,9 +167,15 @@ macro_rules! role_api {
                 return Error::Invalid as i32;
             }
             let info = ctx.info();
-            unsafe { out.write($crate::profile::LegacyInfo {
-                exchanges: info.exchanges, kex: info.kex, c2s: info.c2s, s2c: info.s2c, strict: info.strict,
-            }) };
+            unsafe {
+                out.write($crate::profile::LegacyInfo {
+                    exchanges: info.exchanges,
+                    kex: info.kex,
+                    c2s: info.c2s,
+                    s2c: info.s2c,
+                    strict: info.strict,
+                })
+            };
             0
         }
         /// # Safety

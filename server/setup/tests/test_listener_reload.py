@@ -12,7 +12,6 @@ from pathlib import Path
 import pwd
 import signal
 import socket
-import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -21,10 +20,10 @@ from unittest.mock import Mock, patch
 
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE / 'src/hotstone-login'))
+from admission import source_key
 import listener_runtime as runtime
 import login_server
 import session_runner
-from preauth import IDENTIFICATION
 from setup_config import Settings, connection_limits, effective_settings
 
 
@@ -124,7 +123,7 @@ class ListenerReloadTests(unittest.TestCase):
             with socket.create_connection(('127.0.0.1', candidate.port), timeout=1):
                 accepted, peer = listener.accept()
                 accepted.close()
-                self.assertEqual(runtime.source_key(peer[0]), runtime.source_key('127.0.0.1'))
+                self.assertEqual(source_key(peer[0]), source_key('127.0.0.1'))
             with socket.create_connection(('::1', candidate.port), timeout=1):
                 accepted, peer = listener.accept()
                 accepted.close()
@@ -352,7 +351,7 @@ class SnapshotAndBudgetTests(unittest.TestCase):
     def test_probe_identities_reject_unprivileged_nonloopback_and_test_bypass(self):
         for uid, peer, test_identity in ((1000, '127.0.0.1', None), (0, '192.0.2.1', None),
                                          (0, '127.0.0.1', ('test',))):
-            conn = SimpleNamespace(getpeername=lambda: (peer, 2223))
+            conn = SimpleNamespace(getpeername=lambda peer=peer: (peer, 2223))
             with patch.object(login_server.os, 'getuid', return_value=uid), \
                  self.assertRaisesRegex(PermissionError, 'root and loopback'):
                 login_server.serve_connection(conn, None, None, probe_keys=Path('/unused'), test_identity=test_identity)

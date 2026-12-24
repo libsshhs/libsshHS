@@ -10,6 +10,9 @@ name = "delivery_checks"
 path = "../tests/sanitizers/delivery.rs"
 crate-type = ["staticlib"]
 
+[features]
+windows-client-auth = []
+
 [dependencies]
 # RUSTSEC-2026-0620: releases before 5.1.0 miscalculate in the AVX-512 backend.
 curve25519-dalek = { version = "5.1.0", default-features = false }

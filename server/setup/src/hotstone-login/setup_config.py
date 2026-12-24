@@ -67,6 +67,7 @@ class Settings:
     max_handshakes: int = 8
     admin_networks: tuple[str, ...] = ()
     source_ipv6_prefix_length: int = 48
+    require_fido2: bool = False
 
     def validate(self, require_account=True):
         """Validate settings; only the account lookup may be deferred by the wizard.
@@ -74,6 +75,8 @@ class Settings:
         Normal configuration loading always requires an existing login account.
         The explicit opt-out is solely for a planned account before creation.
         """
+        if type(self.require_fido2) is not bool:
+            raise ValueError("require_fido2 must be true or false")
         if type(require_account) is not bool:
             raise TypeError("require_account must be true or false")
         if self.terminal not in ("windows", "linux", "macos", "posix") or not isinstance(self.destination, str):
@@ -154,6 +157,7 @@ class Settings:
             return json.dumps(str(value), ensure_ascii=False)
         return (f"[server]\nlisten_address = {quote(self.address)}\nport = {self.port}\nuser = {quote(self.user)}\n"
                 f"autostart = {str(self.autostart).lower()}\n\n[authentication]\nmethod = \"publickey\"\n"
+                f"require_fido2 = {str(self.require_fido2).lower()}\n"
                 f"authorized_key_file = {quote(self.authorized_key)}\n\n[session]\nsftp = {str(self.sftp).lower()}\n"
                 f"banner_file = {quote(self.banner)}\n\n[client]\nterminal = {quote(self.terminal)}\n"
                 f"destination = {quote(self.destination)}\n\n[installer]\nlanguage = {quote(self.language)}\n"
@@ -175,7 +179,7 @@ class Settings:
         """Parse one immutable snapshot; the supervisor passes sealed snapshots."""
         data = tomllib.loads(value.decode('utf-8'))
         schema = {"server": {"listen_address", "user", "port", "autostart"},
-                  "authentication": {"method", "authorized_key_file"}, "session": {"sftp", "banner_file"},
+                  "authentication": {"method", "authorized_key_file", "require_fido2"}, "session": {"sftp", "banner_file"},
                   "client": {"terminal", "destination"}, "installer": {"language", "ssh_policy"},
                   "security": {"auth_timeout", "max_startups", "max_startups_per_source", "max_connections", "max_channels", "max_handshakes", "admin_networks", "source_ipv6_prefix_length"}}
         if set(data) - schema.keys() or any(not isinstance(data.get(section, {}), dict)
@@ -195,7 +199,7 @@ class Settings:
                        data.get("client", {}).get("terminal", "windows"), data.get("client", {}).get("destination", ""),
                        data.get("installer", {}).get("language", "en"),
                        data.get("installer", {}).get("ssh_policy", "keep-active"),
-                       **security)
+                       require_fido2=auth.get("require_fido2", False), **security)
         settings.validate()
         return settings
 

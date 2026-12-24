@@ -68,13 +68,18 @@ impl Ping {
         if !self.available {
             return Err(Error::Service);
         }
-        self.pending = Some(Probe { data: data.to_vec(), sent: false,
-            deadline: Instant::now() + Duration::from_millis(timeout_ms.into()) });
+        self.pending = Some(Probe {
+            data: data.to_vec(),
+            sent: false,
+            deadline: Instant::now() + Duration::from_millis(timeout_ms.into()),
+        });
         Ok(())
     }
 
     pub fn expired(&self) -> bool {
-        self.pending.as_ref().is_some_and(|p| Instant::now() >= p.deadline)
+        self.pending
+            .as_ref()
+            .is_some_and(|p| Instant::now() >= p.deadline)
     }
 
     pub fn outbound(&mut self) -> Option<Vec<u8>> {
@@ -86,7 +91,11 @@ impl Ping {
     }
 
     pub fn complete(&mut self, data: &[u8]) -> Result<()> {
-        if !self.pending.as_ref().is_some_and(|p| p.sent && p.data == data) {
+        if !self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.sent && p.data == data)
+        {
             return Err(Error::Protocol);
         }
         self.pending = None;

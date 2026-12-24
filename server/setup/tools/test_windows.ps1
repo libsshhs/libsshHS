@@ -59,13 +59,14 @@ $choice = 'LOAD'
 $localSource = [IO.Path]::GetTempFileName()
 function Read-Host {
     param($Prompt)
-    if ($Prompt -like '*Full path*') { return $localSource }
+    if ($Prompt -like '*Full path*') { $script:pathPrompts++; return $localSource }
     if ($Prompt -notlike '*Text verified*') { throw 'Unexpected question' }
     $script:verified++
     return $choice
 }
 function Get-Clipboard { throw 'The verification block must never read the clipboard.' }
 $verified = 0
+$pathPrompts = 0
 try {
     [IO.File]::WriteAllText($localSource, $text + [char]10 + 'throw "unexpected execution"', [Text.Encoding]::ASCII)
     & $localBlock
@@ -75,9 +76,22 @@ try {
     & $localBlock
     Assert-Case 'W02 empty consent' ($verified -eq 1 -and $null -eq (Get-Module HotStone))
     $choice = 'LOAD'
-    if ($Online) { & $onlineBlock } else { & $localBlock }
+    if ($Online) {
+        $beforePaths = $pathPrompts
+        $expected = [regex]::Match($verifier, '[0-9A-F]{64}').Value
+        if (-not $expected) { throw 'Missing SHA-256 pin' }
+        $wrongPin = [scriptblock]::Create($verifier.Replace($expected, ('0' * 64)))
+        & $wrongPin
+        Assert-Case 'WD1 online wrong pin stops before consent' ($verified -eq 1 -and $null -eq (Get-Module HotStone))
+        $choice = ''
+        & $onlineBlock
+        Assert-Case 'WD2 online Enter cancels after verification' ($verified -eq 2 -and $null -eq (Get-Module HotStone))
+        $choice = 'LOAD'
+        & $onlineBlock
+        Assert-Case 'WD3 online needs no path' ($beforePaths -eq $pathPrompts)
+    } else { & $localBlock }
     $module = Get-Module HotStone
-    Assert-Case 'W03 pin and explicit LOAD' ($verified -eq 2 -and $module.ExportedCommands.Count -eq 5)
+    Assert-Case 'W03 pin and explicit LOAD' ($verified -eq (2 + [int]$Online.IsPresent) -and $module.ExportedCommands.Count -eq 5)
 } finally { [IO.File]::Delete($localSource) }
 $work = & $module { New-PrivateFolder ([IO.Path]::GetTempPath()) }
 $folder = Join-Path $work 'Key test [1]'
@@ -152,7 +166,32 @@ try {
     New-HotStoneKey
     Assert-Case 'W09 no overwrite' ($old -ceq (Get-FileHash -LiteralPath $target).Hash)
     Assert-Refused 'W10 no .pub as private key' { Use-HotStoneKey -Path "$target.pub" } 'private key path'
+    $skLine = 'sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fAAAADHNzaDpob3RzdG9uZQ=='
+    $skPin = 'SHA256:M3k+y+YoCZHoKivvHxpA6JZ036f7xrGxNHMk0ctDwOU'
+    $parsed = & $module { param($Line) Read-PublicLine $Line -Fido2 } ($skLine + ' pc')
+    Assert-Case 'WF01 canonical FIDO2 public line and fingerprint' ($parsed.Public -ceq $skLine -and $parsed.Fingerprint -ceq $skPin)
+    Assert-Refused 'WF02 FIDO2 cannot serve as a host or regular key' {
+        & $module { param($Line) Read-PublicLine $Line } $skLine
+    } 'single Ed25519'
+    Assert-Refused 'WF03 FIDO2 rejects regular Ed25519' {
+        & $module { param($Line) Read-PublicLine $Line -Fido2 } $line
+    } 'Ed25519-SK'
+    Assert-Refused 'WF04 reject a different relying party' {
+        & $module { Read-PublicLine 'sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fAAAADHNzaDpob3RzdG9ueA==' -Fido2 }
+    } 'ssh:hotstone'
+    Assert-Case 'WF05 FIDO2 enrollment and restricted login policy' (
+        $text.Contains('-t ed25519-sk -w internal -O verify-required -O application=ssh:hotstone') -and
+        $text.Contains('PubkeyAcceptedAlgorithms=sk-ssh-ed25519@openssh.com') -and $text.Contains('SecurityKeyProvider=internal'))
+    $skTarget = Join-Path $folder 'hotstone-fido2'
+    [IO.File]::WriteAllText($skTarget, 'existing file')
+    & $module { $script:Answers.Enqueue('') }
+    New-HotStoneKey -Fido2
+    Assert-Case 'WF06 FIDO2 never overwrites an existing handle' ([IO.File]::ReadAllText($skTarget) -ceq 'existing file')
+    [IO.File]::Delete($skTarget)
     New-TestIdentity $folder
+    Assert-Refused 'WF07 existing software key rejected by FIDO2 selector' {
+        Use-HotStoneKey -Fido2 -Path $alternate
+    } 'Ed25519-SK'
     Assert-Refused 'W11 negative control unencrypted fixture' {
         & $module { param($Path) Assert-EmptyDenied $Path } $folder
     } 'rejects an empty passphrase'

@@ -248,7 +248,8 @@ def run_matrix(run, prefix, build):
         run.command(os.environ.get("CXX", "c++"), "--version")
     target = build / "cargo"
     cargo_args = ["--manifest-path", ROOT / "Cargo.toml", "--locked", "--offline", "--target-dir", target]
-    run.command("cargo", "build", "--release", "--workspace", *cargo_args)
+    for role in ROLES:  # separate builds keep client-only features out of the server
+        run.command("cargo", "build", "--release", "--package", f"sshhs-{role}", *cargo_args)
 
     role_sdks = {}
     for variant in ("rust", "cpp"):

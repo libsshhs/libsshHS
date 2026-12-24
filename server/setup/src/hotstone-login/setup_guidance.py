@@ -28,7 +28,7 @@ def destination(value):
                                       for label in labels) or host.rstrip(".").lower().endswith(".localhost")
                 or host.rstrip(".").lower() == "localhost" or re.fullmatch(r"[0-9.]+", host)):
             raise ValueError(tr("Eine vom PC erreichbare IP-Adresse oder einen DNS-Namen angeben.",
-                                "Enter an IP address or DNS name your computer can reach."))
+                                "Enter an IP address or DNS name your computer can reach.")) from None
         return host
     address = getattr(address, "ipv4_mapped", None) or address
     if address.is_loopback or address.is_unspecified or address.is_multicast or address.is_link_local or "%" in host:
@@ -560,6 +560,8 @@ def canonical_host_key(value):
         raise ValueError(tr("Der öffentliche Hostschlüssel fehlt oder ist ungültig. Serveridentität im Setup erneut prüfen.",
                             "The public host key is missing or invalid. Review the server identity in setup."))
     try:
+        if not value.strip().startswith("ssh-ed25519 "):
+            raise ValueError("Expected a plain SSH Ed25519 host key.")
         key = serialization.load_ssh_public_key(value.strip().encode("ascii"))
         if not isinstance(key, Ed25519PublicKey):
             raise ValueError("Not Ed25519")
@@ -735,10 +737,10 @@ def connection(settings, action="", expected="", host_public=""):
         print("\n[A | Setup]  sudo hotstone-login-setup --windows-verifier\n")
         print("   In A select everything from & { through the final } on its own line.")
         print("   Use Copy unless your terminal copies on selection. Avoid Ctrl+C in A.")
-        print("3. In PowerShell (B) use Paste and press Enter. Wait for [OK].")
-        print("   Type LOAD and press Enter. Wait for [READY]. Stay in B.")
+        print("3. In PowerShell (B) paste and press Enter. Wait for the automatic download and SHA-256 check.")
+        print("   At [OK] Text verified, type LOAD and press Enter. Wait for [READY]. Stay in B.")
         print("4. In B type this at the PS prompt. Press Enter and unlock your key.")
-        print("\n[B | PowerShell]  Use-HotStoneKey\n")
+        print("\n[B | PowerShell]  Use-HotStoneKey" + (" -Fido2" if getattr(settings, "require_fido2", False) else "") + "\n")
         print("5. In A copy this block the same way. In B use Paste and press Enter.")
         print("\n" + block + "\n")
         print("6. In B verify the server, user, port and host fingerprint against A.")

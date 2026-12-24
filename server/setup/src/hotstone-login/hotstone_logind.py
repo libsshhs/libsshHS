@@ -53,7 +53,7 @@ def check_directory(directory):
             raise PermissionError(f"Untrusted login configuration directory: {parent}")
 
 
-def configuration(directory, authorized_key=None):
+def configuration(directory, authorized_key=None, *, enrollment=False):
     check_directory(directory)
     path = authorized_key or directory / "authorized_key.pub"
     check_directory(path.parent)
@@ -64,6 +64,11 @@ def configuration(directory, authorized_key=None):
         key_text = stream.read(16385)
     if len(key_text) > 16384 or len(key_text.strip().splitlines()) != 1:
         raise ValueError("Expected one authorized Ed25519 public key")
+    if enrollment:
+        from login_keys import login_public
+        return login_public(key_text)
+    if not key_text.strip().startswith(b"ssh-ed25519 "):
+        raise ValueError("The legacy transport only accepts ssh-ed25519.")
     key = serialization.load_ssh_public_key(key_text.strip())
     if not isinstance(key, Ed25519PublicKey):
         raise TypeError("An Ed25519 public key is required")
@@ -140,7 +145,12 @@ def channel_event(channels, kind, ident, data, account, env, host_key, settings=
             return b"\x00"
         child_env = env.copy()
         if ch.master is not None:
-            child_env.update(TERM=ch.term, SSH_TTY=os.ttyname(ch.slave))
+            child_env["SSH_TTY"] = os.ttyname(ch.slave)
+            # Like OpenSSH, an empty client TERM leaves TERM unset.
+            if ch.term:
+                child_env["TERM"] = ch.term
+            else:
+                child_env.pop("TERM", None)
         try:
             banner = b""
             if ch.master is not None and data[0] == 1 and (settings is None or settings.banner):

@@ -65,6 +65,10 @@ impl Default for Config {
     }
 }
 pub struct Settings {
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    pub(crate) client_auth: crate::windows_auth::Method,
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    pub(crate) win_keys: crate::windows_keys::Keys,
     pub(crate) route: Option<crate::forwarding::Route>,
     pub(crate) ping: Rc<RefCell<crate::extensions::Ping>>,
     pub(crate) sftp_pipeline: Option<Rc<RefCell<crate::sftp::Pipeline>>>,
@@ -149,6 +153,24 @@ pub enum Kind {
     ForwardConnect,
     ForwardBound,
     ForwardBindEndpoint,
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    Password = 52,
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    NewPassword,
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    KbdintName,
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    KbdintInstruction,
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    KbdintPrompt,
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    PublicKeySign = 57,
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    SocksRead,
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    SocksWrite,
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    SocksAuthorize,
 }
 
 pub(crate) struct Account {
@@ -167,11 +189,28 @@ struct Slot {
     closing: Option<Error>,
     request: Option<Request>,
     response: Option<Vec<u8>>,
+    auth_banner: Vec<u8>,
+}
+
+#[cfg(all(windows, feature = "windows-client-auth"))]
+impl Drop for Slot {
+    fn drop(&mut self) {
+        // A stop/free between reply and next must also erase a queued secret.
+        if let Some(response) = self.response.as_mut() {
+            zeroize::Zeroize::zeroize(response);
+        }
+    }
 }
 
 #[derive(Clone, Default)]
 pub struct Port(Rc<RefCell<Slot>>);
 impl Port {
+    pub(crate) fn append_auth_banner(&self, message: &[u8]) {
+        let mut slot = self.0.borrow_mut();
+        let count = message.len().min(65_536 - slot.auth_banner.len());
+        slot.auth_banner.extend_from_slice(&message[..count]);
+    }
+
     pub fn closing(&self, reason: Error) {
         self.0.borrow_mut().closing = Some(reason);
     }
@@ -204,6 +243,10 @@ type Task = Pin<Box<dyn Future<Output = Result<u32>>>>;
 
 #[derive(Default)]
 pub struct Session {
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    client_auth: crate::windows_auth::Method,
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    win_keys: crate::windows_keys::Keys,
     route: Option<crate::forwarding::Route>,
     ping: Option<Rc<RefCell<crate::extensions::Ping>>>,
     sftp_pipeline: Option<Rc<RefCell<crate::sftp::Pipeline>>>,
@@ -222,13 +265,45 @@ pub struct Session {
     port: Option<Port>,
     task: Option<Task>,
     outcome: Option<Result<u32>>,
+    /// Banner text taken over from the port when the task ends or stops.
+    auth_banner: Vec<u8>,
 }
 
 impl Session {
+    /// The caller may borrow these bytes until the next poll or free. They stay
+    /// available after the session ends and are not moved or freed by stop.
+    pub fn auth_banner(&self) -> (*const u8, usize) {
+        let slot;
+        let banner = match &self.port {
+            Some(port) => {
+                slot = port.0.borrow();
+                &slot.auth_banner
+            }
+            None => &self.auth_banner,
+        };
+        if banner.is_empty() {
+            (std::ptr::null(), 0)
+        } else {
+            (banner.as_ptr(), banner.len())
+        }
+    }
+
+    /// Drop the task's port but keep its banner. Moving the Vec keeps its heap
+    /// buffer, so a pointer borrowed before stop remains valid.
+    fn release_port(&mut self) {
+        self.task = None;
+        if let Some(port) = self.port.take() {
+            self.auth_banner = std::mem::take(&mut port.0.borrow_mut().auth_banner);
+        }
+    }
+
     pub fn add_account(&mut self, name: &[u8], key: [u8; 32]) -> Result<()> {
         let name = crate::connection::account_id(name).ok_or(Error::Invalid)?;
-        if self.task.is_some() || self.outcome.is_some() || name[0] == 0
-            || self.accounts.len() >= 63 || !crate::transport::valid_ed25519_key(&key)
+        if self.task.is_some()
+            || self.outcome.is_some()
+            || name[0] == 0
+            || self.accounts.len() >= 63
+            || !crate::transport::valid_ed25519_key(&key)
             || self.accounts.iter().any(|a| a.name == name || a.key == key)
         {
             return Err(Error::Invalid);
@@ -238,14 +313,26 @@ impl Session {
     }
 
     pub fn set_agent_forward(&mut self) -> Result<()> {
-        if self.route.is_some() || self.task.is_some() || self.outcome.is_some()
-            || self.sftp || self.remote_forward.is_some() { return Err(Error::Invalid); }
+        if self.route.is_some()
+            || self.task.is_some()
+            || self.outcome.is_some()
+            || self.sftp
+            || self.remote_forward.is_some()
+        {
+            return Err(Error::Invalid);
+        }
         self.agent_forward = true;
         Ok(())
     }
 
     pub fn set_remote_forward(&mut self, extra: Option<std::net::IpAddr>) -> Result<()> {
-        if self.route.is_some() || self.task.is_some() || self.outcome.is_some() || self.channels.is_some() || self.sftp || self.agent_forward {
+        if self.route.is_some()
+            || self.task.is_some()
+            || self.outcome.is_some()
+            || self.channels.is_some()
+            || self.sftp
+            || self.agent_forward
+        {
             return Err(Error::Invalid);
         }
         self.remote_forward = Some(crate::forwarding::Config { extra });
@@ -253,22 +340,48 @@ impl Session {
     }
 
     pub fn set_sftp(&mut self) -> Result<()> {
-        if self.route.is_some() || self.task.is_some() || self.outcome.is_some() || self.channels.is_some() || self.remote_forward.is_some() || self.agent_forward {
+        if self.route.is_some()
+            || self.task.is_some()
+            || self.outcome.is_some()
+            || self.channels.is_some()
+            || self.remote_forward.is_some()
+            || self.agent_forward
+        {
             return Err(Error::Invalid);
         }
         self.sftp = true;
         Ok(())
     }
     pub fn set_endpoint(&mut self, kind: u32, name: &[u8], port: u32) -> Result<()> {
-        if self.task.is_some() || self.outcome.is_some() || self.sftp || self.agent_forward || self.remote_forward.is_some() || self.route.is_some() {
+        self.install_route(crate::forwarding::Route::new(kind, name, port)?)
+    }
+
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    pub fn set_socks5(&mut self) -> Result<()> {
+        if self.channels.is_some() {
             return Err(Error::Invalid);
         }
-        self.route = Some(crate::forwarding::Route::new(kind, name, port)?);
+        self.install_route(crate::forwarding::Route::socks5())
+    }
+
+    fn install_route(&mut self, route: crate::forwarding::Route) -> Result<()> {
+        if self.task.is_some()
+            || self.outcome.is_some()
+            || self.sftp
+            || self.agent_forward
+            || self.remote_forward.is_some()
+            || self.route.is_some()
+        {
+            return Err(Error::Invalid);
+        }
+        self.route = Some(route);
         Ok(())
     }
 
     pub fn cancel_endpoint(&self) -> Result<()> {
-        if self.task.is_none() { return Err(Error::Invalid); }
+        if self.task.is_none() {
+            return Err(Error::Invalid);
+        }
         self.route.as_ref().ok_or(Error::Invalid)?.cancel()
     }
     pub fn set_sftp_pipeline(&mut self, depth: u32) -> Result<()> {
@@ -280,11 +393,19 @@ impl Session {
 
     /// # Safety
     /// For nonzero capacity, out must hold that many writable PendingInfo entries.
-    pub unsafe fn sftp_pending(&self, out: *mut crate::sftp::PendingInfo, capacity: usize) -> Result<i32> {
+    pub unsafe fn sftp_pending(
+        &self,
+        out: *mut crate::sftp::PendingInfo,
+        capacity: usize,
+    ) -> Result<i32> {
         let pipeline = self.sftp_pipeline.as_ref().ok_or(Error::Invalid)?.borrow();
-        if capacity != 0 && out.is_null() { return Err(Error::Invalid); }
+        if capacity != 0 && out.is_null() {
+            return Err(Error::Invalid);
+        }
         for (i, request) in pipeline.snapshot().take(capacity).enumerate() {
-            unsafe { out.add(i).write(request); }
+            unsafe {
+                out.add(i).write(request);
+            }
         }
         Ok(pipeline.pending.len() as i32)
     }
@@ -300,18 +421,28 @@ impl Session {
         if self.task.is_none() || self.info().exchanges == 0 {
             return Err(Error::Invalid);
         }
-        self.rekey_requested.as_ref().ok_or(Error::Invalid)?.set(true);
+        self.rekey_requested
+            .as_ref()
+            .ok_or(Error::Invalid)?
+            .set(true);
         Ok(())
     }
     pub fn request_ping(&self, data: &[u8], timeout_ms: u32) -> Result<()> {
         if self.task.is_none() {
             return Err(Error::Invalid);
         }
-        self.ping.as_ref().ok_or(Error::Invalid)?.borrow_mut().request(data, timeout_ms)
+        self.ping
+            .as_ref()
+            .ok_or(Error::Invalid)?
+            .borrow_mut()
+            .request(data, timeout_ms)
     }
     fn check_channels(&self, window: u32) -> Result<()> {
-        if self.task.is_some() || self.outcome.is_some() || self.sftp
-            || self.remote_forward.is_some() || !(1..=65536).contains(&window)
+        if self.task.is_some()
+            || self.outcome.is_some()
+            || self.sftp
+            || self.remote_forward.is_some()
+            || !(1..=65536).contains(&window)
         {
             return Err(Error::Invalid);
         }
@@ -320,7 +451,11 @@ impl Session {
 
     /// # Safety
     /// The request and its non-null fields must be readable as documented in the C header.
-    pub unsafe fn add_session(&mut self, request: *const SessionRequest, window: u32) -> Result<()> {
+    pub unsafe fn add_session(
+        &mut self,
+        request: *const SessionRequest,
+        window: u32,
+    ) -> Result<()> {
         self.push_channel(unsafe { ChannelRequest::copy_from(request)? }, window)
     }
 
@@ -328,28 +463,38 @@ impl Session {
         if !(1..=16).contains(&depth) {
             return Err(Error::Invalid);
         }
-        self.push_channel(ChannelRequest {
-            service: crate::interactive::Service::Subsystem,
-            argument: b"sftp".to_vec(),
-            pty: None,
-            directory_depth: Some(depth as usize),
-        }, window)
+        self.push_channel(
+            ChannelRequest {
+                service: crate::interactive::Service::Subsystem,
+                argument: b"sftp".to_vec(),
+                pty: None,
+                directory_depth: Some(depth as usize),
+            },
+            window,
+        )
     }
 
     fn push_channel(&mut self, request: ChannelRequest, window: u32) -> Result<()> {
         self.check_channels(window)?;
-        if self.channels.as_ref().is_some_and(|c| !c.interactive || c.window != window
-            || c.requests.len() >= crate::multiplex::MAX_CHANNELS) {
+        if self.channels.as_ref().is_some_and(|c| {
+            !c.interactive
+                || c.window != window
+                || c.requests.len() >= crate::multiplex::MAX_CHANNELS
+        }) {
             return Err(Error::Invalid);
         }
-        self.channels.get_or_insert_with(|| crate::multiplex::Config::interactive(window))
-            .requests.push(request);
+        self.channels
+            .get_or_insert_with(|| crate::multiplex::Config::interactive(window))
+            .requests
+            .push(request);
         Ok(())
     }
 
     pub fn set_session_handler(&mut self, window: u32) -> Result<()> {
         self.check_channels(window)?;
-        if self.channels.is_some() { return Err(Error::Invalid); }
+        if self.channels.is_some() {
+            return Err(Error::Invalid);
+        }
         self.channels = Some(crate::multiplex::Config::interactive(window));
         Ok(())
     }
@@ -362,7 +507,8 @@ impl Session {
         window: u32,
     ) -> Result<()> {
         self.check_channels(window)?;
-        if commands.is_null() || self.channels.as_ref().is_some_and(|c| c.interactive)
+        if commands.is_null()
+            || self.channels.as_ref().is_some_and(|c| c.interactive)
             || !(1..=crate::multiplex::MAX_CHANNELS).contains(&count)
         {
             return Err(Error::Invalid);
@@ -385,8 +531,57 @@ impl Session {
         });
         Ok(())
     }
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    pub fn set_rsa_host_key(&mut self, blob: &[u8]) -> Result<()> {
+        if self.task.is_some() || self.outcome.is_some() {
+            return Err(Error::Invalid);
+        }
+        self.win_keys.set_host(blob)
+    }
+
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    fn check_login_identity(&self) -> Result<()> {
+        if self.task.is_some()
+            || self.outcome.is_some()
+            || self.security_key.is_some()
+            || self.win_keys.has_login()
+            || self.client_auth != crate::windows_auth::Method::PublicKey
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(())
+    }
+
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    pub fn set_public_key_blob(&mut self, blob: &[u8], require_uv: u32) -> Result<()> {
+        self.check_login_identity()?;
+        self.win_keys.set_public(blob, require_uv)
+    }
+
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    pub fn set_rsa_key_file(&mut self, file: &[u8], pass: &[u8], limit: u32) -> Result<()> {
+        self.check_login_identity()?;
+        self.win_keys.set_file(file, pass, limit)
+    }
+
+    #[cfg(all(windows, feature = "windows-client-auth"))]
+    pub fn set_auth_method(&mut self, method: u32) -> Result<()> {
+        if self.task.is_some() || self.outcome.is_some() || self.security_key.is_some() {
+            return Err(Error::Invalid);
+        }
+        if self.win_keys.has_login() {
+            return Err(Error::Invalid);
+        }
+        self.client_auth = crate::windows_auth::Method::try_from(method)?;
+        Ok(())
+    }
+
     pub fn set_security_key(&mut self, application: &[u8], require_uv: bool) -> Result<()> {
         if self.task.is_some() || self.outcome.is_some() {
+            return Err(Error::Invalid);
+        }
+        #[cfg(all(windows, feature = "windows-client-auth"))]
+        if self.client_auth != crate::windows_auth::Method::PublicKey || self.win_keys.has_login() {
             return Err(Error::Invalid);
         }
         self.security_key = Some(SecurityKey::new(application, require_uv)?);
@@ -424,9 +619,8 @@ impl Session {
         if policy.is_null() {
             return Err(Error::Invalid);
         }
-        let policy = unsafe {
-            crate::profile::read_versioned(policy, Policy::default(), Policy::V1_SIZE)?
-        };
+        let policy =
+            unsafe { crate::profile::read_versioned(policy, Policy::default(), Policy::V1_SIZE)? };
         self.configure(policy)
     }
     pub fn configure(&mut self, policy: Policy) -> Result<()> {
@@ -494,16 +688,40 @@ impl Session {
         if self.task.is_some() || self.outcome.is_some() || config.is_null() {
             return Err(Error::Invalid);
         }
-        let c = unsafe {
-            crate::profile::read_versioned(config, Config::default(), Config::V1_SIZE)?
+        let c =
+            unsafe { crate::profile::read_versioned(config, Config::default(), Config::V1_SIZE)? };
+        let uses_login_key = user_ca.is_none();
+        #[cfg(all(windows, feature = "windows-client-auth"))]
+        if self.win_keys.host.is_some()
+            && (server
+                || host_authority.is_some()
+                || c.host_known != 0
+                || c.host_key != [0; 32]
+                || self.agent_forward)
+        {
+            return Err(Error::Invalid);
+        }
+        #[cfg(all(windows, feature = "windows-client-auth"))]
+        let uses_login_key = if self.client_auth != crate::windows_auth::Method::PublicKey
+            || self.win_keys.has_login()
+        {
+            if server || c.user_key != [0; 32] || self.security_key.is_some() {
+                return Err(Error::Invalid);
+            }
+            false
+        } else {
+            uses_login_key
         };
         let uses_host_key = server || (host_authority.is_none() && c.host_known != 0);
         let interactive = self.channels.as_ref().is_some_and(|c| c.interactive);
         if (self.agent_forward && self.channels.as_ref().is_some_and(|c| c.interactive))
-            || (self.route.is_some() && ((!server && self.channels.is_some()) || !self.accounts.is_empty()))
+            || (self.route.is_some()
+                && ((!server && self.channels.is_some()) || !self.accounts.is_empty()))
             || (uses_host_key && !crate::transport::valid_ed25519_key(&c.host_key))
-            || (user_ca.is_none() && !crate::transport::valid_ed25519_key(&c.user_key))
-            || user_ca.as_ref().is_some_and(|ca| !crate::transport::valid_ed25519_key(&ca.key))
+            || (uses_login_key && !crate::transport::valid_ed25519_key(&c.user_key))
+            || user_ca
+                .as_ref()
+                .is_some_and(|ca| !crate::transport::valid_ed25519_key(&ca.key))
             || c.user.is_null()
             || (c.command.is_null() && !interactive)
             || (host_authority.is_some() && c.host_known != 0)
@@ -516,14 +734,27 @@ impl Session {
             return Err(Error::Invalid);
         }
         let user = unsafe { CStr::from_ptr(c.user) }.to_bytes();
-        if !self.accounts.is_empty() && (!server || !(interactive || self.sftp) || user_ca.is_some()
-            || self.security_key.is_some() || self.accounts.iter().any(|a|
-                a.key == c.user_key || Some(a.name) == crate::connection::account_id(user)))
+        if !self.accounts.is_empty()
+            && (!server
+                || !(interactive || self.sftp)
+                || user_ca.is_some()
+                || self.security_key.is_some()
+                || self.accounts.iter().any(|a| {
+                    a.key == c.user_key || Some(a.name) == crate::connection::account_id(user)
+                }))
         {
             return Err(Error::Invalid);
         }
-        let command = if c.command.is_null() { &[][..] } else { unsafe { CStr::from_ptr(c.command) }.to_bytes() };
-        if user.is_empty() || user.len() > 255 || (command.is_empty() && !interactive) || command.len() > 1024 {
+        let command = if c.command.is_null() {
+            &[][..]
+        } else {
+            unsafe { CStr::from_ptr(c.command) }.to_bytes()
+        };
+        if user.is_empty()
+            || user.len() > 255
+            || (command.is_empty() && !interactive)
+            || command.len() > 1024
+        {
             return Err(Error::Invalid);
         }
         let info = Rc::new(Cell::new(Info::default()));
@@ -531,6 +762,10 @@ impl Session {
         let rekey_requested = Rc::new(Cell::new(false));
         self.rekey_requested = Some(rekey_requested.clone());
         let cfg = Settings {
+            #[cfg(all(windows, feature = "windows-client-auth"))]
+            client_auth: self.client_auth,
+            #[cfg(all(windows, feature = "windows-client-auth"))]
+            win_keys: std::mem::take(&mut self.win_keys),
             route: self.route.clone(),
             ping: self.ping.insert(Rc::default()).clone(),
             sftp_pipeline: self.sftp_pipeline.clone(),
@@ -567,8 +802,7 @@ impl Session {
             if let Poll::Ready(result) = task.as_mut().poll(&mut Context::from_waker(Waker::noop()))
             {
                 self.outcome = Some(result);
-                self.task = None;
-                self.port = None;
+                self.release_port();
             }
         }
         if let Some(port) = &self.port {
@@ -601,6 +835,16 @@ impl Session {
         let mut slot = self.port.as_ref().ok_or(Error::Invalid)?.0.borrow_mut();
         let req = slot.request.as_ref().ok_or(Error::Invalid)?;
         let valid = match req.kind {
+            #[cfg(all(windows, feature = "windows-client-auth"))]
+            Kind::PublicKeySign => (1..=req.limit).contains(&len),
+            #[cfg(all(windows, feature = "windows-client-auth"))]
+            Kind::SocksRead => len <= req.limit,
+            #[cfg(all(windows, feature = "windows-client-auth"))]
+            Kind::SocksAuthorize => len == 1,
+            #[cfg(all(windows, feature = "windows-client-auth"))]
+            Kind::Password | Kind::NewPassword => (1..=req.limit).contains(&len),
+            #[cfg(all(windows, feature = "windows-client-auth"))]
+            Kind::KbdintPrompt => len <= req.limit,
             Kind::PollInput => len <= 1,
             Kind::SftpRequest => (5..=req.limit).contains(&len),
             Kind::SftpNext => len == 0 || (5..=req.limit).contains(&len),
@@ -629,10 +873,23 @@ impl Session {
         let reply = if len == 0 {
             Vec::new()
         } else {
-            unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec()
+            let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+            #[cfg(all(windows, feature = "windows-client-auth"))]
+            if matches!(
+                req.kind,
+                Kind::Password | Kind::NewPassword | Kind::KbdintPrompt
+            ) && std::str::from_utf8(bytes).is_err()
+            {
+                return Err(Error::Invalid);
+            }
+            bytes.to_vec()
         };
         if req.kind == Kind::SftpSchedule {
-            self.sftp_pipeline.as_ref().ok_or(Error::Invalid)?.borrow_mut().accept_action(&reply)?;
+            self.sftp_pipeline
+                .as_ref()
+                .ok_or(Error::Invalid)?
+                .borrow_mut()
+                .accept_action(&reply)?;
         }
         slot.request = None;
         slot.response = Some(reply);
@@ -644,10 +901,13 @@ impl Session {
             -10 => Error::Timeout,
             -11 => Error::Cancelled,
             -16 if self.port.as_ref().is_some_and(|p| {
-                p.0.borrow()
-                    .request
-                    .as_ref()
-                    .is_some_and(|r| r.kind == Kind::SecurityKeySign)
+                p.0.borrow().request.as_ref().is_some_and(|r| {
+                    #[cfg(all(windows, feature = "windows-client-auth"))]
+                    if r.kind == Kind::PublicKeySign {
+                        return true;
+                    }
+                    r.kind == Kind::SecurityKeySign
+                })
             }) =>
             {
                 Error::SignerRefused
@@ -660,8 +920,11 @@ impl Session {
                 .as_ref()
                 .and_then(|p| p.0.borrow().closing)
                 .unwrap_or(error);
-            self.task = None;
-            self.port = None;
+            self.release_port();
+            #[cfg(all(windows, feature = "windows-client-auth"))]
+            {
+                self.win_keys = Default::default();
+            }
             self.outcome = Some(Err(error));
         }
         Ok(())
@@ -677,15 +940,21 @@ mod tests {
         use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
         let name = c"operator";
         let first = ED25519_BASEPOINT_POINT.compress().to_bytes();
-        let second = (ED25519_BASEPOINT_POINT + ED25519_BASEPOINT_POINT).compress().to_bytes();
+        let second = (ED25519_BASEPOINT_POINT + ED25519_BASEPOINT_POINT)
+            .compress()
+            .to_bytes();
         let mut session = Session::default();
         session.set_session_handler(512).unwrap();
         session.add_account(b"archive", second).unwrap();
         assert_eq!(session.add_account(b"archive", first), Err(Error::Invalid));
         assert_eq!(session.add_account(b"another", second), Err(Error::Invalid));
         let mut cfg = Config {
-            size: std::mem::size_of::<Config>(), user: name.as_ptr(), command: std::ptr::null(),
-            host_key: first, user_key: second, host_known: 1,
+            size: std::mem::size_of::<Config>(),
+            user: name.as_ptr(),
+            command: std::ptr::null(),
+            host_key: first,
+            user_key: second,
+            host_known: 1,
         };
         assert_eq!(unsafe { session.start(&cfg, true) }, Err(Error::Invalid));
         cfg.user_key = first;

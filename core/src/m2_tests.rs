@@ -17,10 +17,7 @@ fn rfc9941_appendix_a_hybrid_secret() {
     let x = hex("9b737d41d6cfbb1256c58cad0a6ae2c9bf84a90a7291eb52e4c181c8d2447b56");
     let expected=hex("00000040425458446f22756304ded75a1f23fef9b18b36ebe0e6e260c3001263b0183f424907e6d822b3b76c6c3837b5b41fb0d07635c757e65efbefcb5bc38a1a15a96d");
     for algo in [Kex::Ntru, Kex::NtruAlias] {
-        assert_eq!(
-            &*encode_secret(algo, &pq, &x).unwrap(),
-            &expected
-        )
+        assert_eq!(&*encode_secret(algo, &pq, &x).unwrap(), &expected)
     }
 }
 
@@ -89,7 +86,10 @@ fn independent_transcripts_kdf_and_authenticated_records() {
 #[test]
 fn early_kex_packet_requires_matching_first_preferences() {
     let local = Policy::default();
-    let curve = Policy { kex_mask: Kex::Curve as u32, ..local };
+    let curve = Policy {
+        kex_mask: Kex::Curve as u32,
+        ..local
+    };
     for server in [false, true] {
         let mut proposal = offer(curve, !server, true).unwrap();
         let flag = proposal.len() - 5;
@@ -104,14 +104,26 @@ fn early_kex_packet_requires_matching_first_preferences() {
 
 #[test]
 fn strict_markers_and_policy_for_both_roles() {
-    let optional = Policy { flags: 1, ..Policy::default() };
+    let optional = Policy {
+        flags: 1,
+        ..Policy::default()
+    };
     let mandatory = Policy {
         flags: 0,
         ..optional
     };
     for server in [false, true] {
-        let chacha = Policy { cipher_mask: 1, ..optional };
-        assert!(select(chacha, &offer(chacha, !server, false).unwrap(), server, true).is_err());
+        let chacha = Policy {
+            cipher_mask: 1,
+            ..optional
+        };
+        assert!(select(
+            chacha,
+            &offer(chacha, !server, false).unwrap(),
+            server,
+            true
+        )
+        .is_err());
         assert!(select(chacha, &offer(chacha, !server, true).unwrap(), server, true).is_ok());
         let bare = offer(optional, !server, false).unwrap();
         assert!(select(mandatory, &bare, server, true).is_err());

@@ -5,7 +5,6 @@ The target's PAM/systemd/UID transitions require the separate Debian acceptance.
 """
 from contextlib import contextmanager, ExitStack
 import json
-import os
 from pathlib import Path
 import socket
 import sqlite3

@@ -83,13 +83,24 @@ mod tests {
             blob
         };
         assert_eq!(presence.verify(&public, message, &sign(app, 1, 0)), Ok(0));
-        assert_eq!(verification.verify(&public, message, &sign(app, 5, 0x01020304)), Ok(0x01020304));
-        assert!(presence.verify(&public, message, &sign(b"ssh:other", 5, 0)).is_err());
-        assert!(presence.verify(&public, b"different fixture", &sign(app, 5, 0)).is_err());
+        assert_eq!(
+            verification.verify(&public, message, &sign(app, 5, 0x01020304)),
+            Ok(0x01020304)
+        );
+        assert!(presence
+            .verify(&public, message, &sign(b"ssh:other", 5, 0))
+            .is_err());
+        assert!(presence
+            .verify(&public, b"different fixture", &sign(app, 5, 0))
+            .is_err());
         assert!(presence.verify(&public, message, &sign(app, 4, 0)).is_err());
-        assert!(verification.verify(&public, message, &sign(app, 1, 0)).is_err());
+        assert!(verification
+            .verify(&public, message, &sign(app, 1, 0))
+            .is_err());
         let mut changed_counter = sign(app, 5, 1);
         *changed_counter.last_mut().unwrap() = 2;
-        assert!(verification.verify(&public, message, &changed_counter).is_err());
+        assert!(verification
+            .verify(&public, message, &changed_counter)
+            .is_err());
     }
 }

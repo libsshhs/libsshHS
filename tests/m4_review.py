@@ -143,13 +143,31 @@ def over_socket(role, sock):
 @contextlib.contextmanager
 def event_loop():
     loop = asyncio.new_event_loop()
+    async def finish():
+        # A refused rekey can leave the test peer asleep after the socket closes.
+        pending = asyncio.all_tasks() - {asyncio.current_task()}
+        for task in pending:
+            task.cancel()
+        results = await asyncio.gather(*pending, return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError):
+                raise result
+        await loop.shutdown_asyncgens()
+        await loop.shutdown_default_executor()
+
     thread = threading.Thread(target=loop.run_forever, daemon=True)
     thread.start()
     try:
         yield lambda coro: asyncio.run_coroutine_threadsafe(coro, loop).result(40)
     finally:
-        loop.call_soon_threadsafe(loop.stop)
-        thread.join(5)
+        try:
+            asyncio.run_coroutine_threadsafe(finish(), loop).result(10)
+        finally:
+            loop.call_soon_threadsafe(loop.stop)
+            thread.join(5)
+            if thread.is_alive():
+                raise RuntimeError("AsyncSSH test loop failed to stop") from None
+            loop.close()
 
 
 async def handler(process):
@@ -238,6 +256,7 @@ def against_asyncssh_server(lib, command, *, m2=True, mux=False, certificates=No
 
 async def close(listener):
     listener.close()
+    await listener.wait_closed()
 
 
 def against_asyncssh_client(lib, talk, *, allowed=True, mux=False):

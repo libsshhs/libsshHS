@@ -3,7 +3,6 @@ import argparse
 from base64 import b64encode, b64decode
 from dataclasses import replace
 import hashlib
-import ipaddress
 import json
 import os
 from pathlib import Path
@@ -23,7 +22,7 @@ from setup_config import ACTIVE, BANNER, CONFIG, SOCKET, STATE, UNITS, Settings,
 from setup_system import ctl, lock, restore_unit, save, unit_state, write
 import setup_switch
 import setup_finish
-from setup_wizard import access_guard, handover_ready, available, bound, defaults, dialog, language_step, switch_blockers
+from setup_wizard import access_guard, handover_ready, available, defaults, dialog, language_step, switch_blockers
 from setup_ui import Console, Navigation
 from setup_i18n import tr, get_language, set_language
 from setup_runtime import Execution, Cancelled, active, set_execution, run
@@ -33,7 +32,7 @@ import server_keys
 import setup_service
 import setup_production_probe
 import setup_recovery_package
-from setup_guidance import connection, connection_script, login_test, remote_host, status
+from setup_guidance import login_test
 
 NATIVE = "libsshhs-server1"
 APP = "hotstone-login"
@@ -100,11 +99,11 @@ def prepare_packages(bundle, stage):
     for name in (NATIVE, APP):
         deb = package(bundle, name)
         new = version_in_deb(deb, name)
-        status, old = package_status(name)
-        if status in ("not-installed", "config-files"):
+        package_state, old = package_status(name)
+        if package_state in ("not-installed", "config-files"):
             old = ""
-        elif status != "installed":
-            raise ValueError(tr(f"{name} hat den dpkg-Zustand {status}. Zuerst die ausstehende Debian-Paketaktion abschließen.", f"{name} has dpkg state {status}. Finish the pending Debian package operation first."))
+        elif package_state != "installed":
+            raise ValueError(tr(f"{name} hat den dpkg-Zustand {package_state}. Zuerst die ausstehende Debian-Paketaktion abschließen.", f"{name} has dpkg state {package_state}. Finish the pending Debian package operation first."))
         if old == new:
             continue
         if old and run(["dpkg", "--compare-versions", old, "gt", new]).returncode == 0:
@@ -569,8 +568,9 @@ def run_candidate(args, settings, source, takeover, comparison, plan=None, check
         pins = json.loads(keys("prepare", account, work, settings, source))
         pins.update(server_keys.prepare(stage))
         from setup_account import public_key
-        from login_keys import public_line, fingerprint
+        from login_keys import public_line, fingerprint, check_login_mode
         candidate_key = public_key(pins["client_public"].encode())
+        check_login_mode(candidate_key, settings.require_fido2)
         pins["client"] = fingerprint(candidate_key)
         write(stage / "candidate-login.pub", public_line(candidate_key), 0o600)
         if comparison and any(pins[name] != expected for name, expected in comparison.items()):
@@ -586,7 +586,8 @@ def run_candidate(args, settings, source, takeover, comparison, plan=None, check
             banner = keys("banner", account, work, settings, template)
             write(stage / "banner.txt", banner)
         write(stage / "candidate.toml", settings.dump())
-        probe = replace(settings, banner=str(stage / "banner.txt") if banner else "")
+        # Disposable loopback identity, never installed as an authorized login.
+        probe = replace(settings, require_fido2=False, banner=str(stage / "banner.txt") if banner else "")
         write(stage / "probe-settings.toml", probe.dump())
         library = args.bundle / "root" / DSO if args.bundle else Path("/") / DSO
         if check_only:
@@ -647,7 +648,6 @@ def setup(args, ui=None):
 
 
 def final_pages(ui, result):
-    settings, pins, takeover = result["settings"], result["pins"], result["takeover"]
     execution = active()
     if result["checked"]:
         ui.page(9, tr("Funktionstest abgeschlossen", "Functional test complete"), [
@@ -694,6 +694,24 @@ def failure_lines(execution):
     return lines
 
 
+def wizard_restart(bundle):
+    command = "sh ./install.sh --lang " + get_language() if bundle else "sudo hotstone-login-setup"
+    return tr(
+        "\n1. Fenster A auf dem Server bleibt geöffnet. Deine Eingaben wurden nicht übernommen.\n"
+        "   Installierte Debian-Voraussetzungen bleiben erhalten.\n"
+        "2. Nur wenn PowerShell auf dem PC in Fenster B auf eine Eingabe wartet,\n"
+        "   dort Strg+C drücken. Warte auf die Eingabeaufforderung PS.\n"
+        "3. Zurück in Fenster A diesen Befehl eingeben und Enter drücken.\n"
+        "   Der Assistent startet erneut.",
+        "\n1. Keep server Window A open. Your draft changes were not applied.\n"
+        "   Installed Debian prerequisites stay installed.\n"
+        "2. Only if PowerShell on your PC in Window B is waiting for input,\n"
+        "   press Ctrl+C there. Wait for the PS prompt.\n"
+        "3. Return to Window A. Enter this command and press Enter.\n"
+        "   The setup wizard will restart.",
+    ) + "\n\n" + command + "\n"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -712,7 +730,7 @@ def main(argv=None):
     if args.windows_verifier:
         from setup_windows import verifier, session_source
         session_source()
-        print(verifier())
+        print(verifier(standalone=True))
         return 0
     stored_language = "en"
     try:
@@ -809,16 +827,13 @@ def main(argv=None):
             emit(line)
         emit(tr("Prüfprotokoll: ", "Test log: ") + str(log_path))
         return 0
-    except (Navigation, Cancelled, EOFError, KeyboardInterrupt) as error:
+    except (Navigation, Cancelled, EOFError, KeyboardInterrupt):
         close_ui(ui)
         if execution and getattr(ui, "cancel_origin", ""):
             execution.log("User confirmed cancellation after " + ui.cancel_origin)
         message = tr("Setup beendet. Behalte deine aktuelle Serververbindung geöffnet.", "Setup stopped. Keep your current server connection open.")
         if execution and execution.phase == "wizard":
-            message += tr("\n1. Keine Konto- oder Dienständerung. Debian-Voraussetzungen bleiben installiert.\n2. Strg+C beendet eine offene Eingabe auf dem PC.",
-                          "\n1. No draft changes were applied. Debian prerequisites stay installed.\n2. Only in PowerShell (B), press Ctrl+C if a prompt is still waiting.")
-            message += "\n3. " + tr("Im Serverfenster erneut starten", "To restart in Window A, run") + "    " + (
-                "sh ./install.sh --lang " + get_language() if args.bundle else "sudo hotstone-login-setup")
+            message += wizard_restart(bool(args.bundle))
         if locals().get("result") and not result["checked"]:
             message += tr(" HotStone ist bereits installiert; nur der Abschlussdialog wurde geschlossen.",
                           " HotStone is already installed; only the final dialog was closed.")

@@ -21,7 +21,9 @@ def main():
     folders = [ROOT / "core", ROOT / "tests"]
     for role in ROLES.values():
         folders.extend([role / "examples", role / "comparison"])
-    sources = sorted(p.relative_to(ROOT) for d in folders for p in d.iterdir() if p.suffix in (".c", ".cpp"))
+    windows_only = {"windows_auth_consumer.c"}  # needs windows.h
+    sources = sorted(p.relative_to(ROOT) for d in folders for p in d.iterdir()
+                     if p.suffix in (".c", ".cpp") and p.name not in windows_only)
     corpus = Path("tests/sanitizers/driver.cpp")
     openssl = os.environ.get("OPENSSL_INCLUDE_DIR")
     if not openssl and os.environ.get("OPENSSL_DIR"):

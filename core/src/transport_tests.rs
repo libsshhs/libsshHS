@@ -16,6 +16,10 @@ fn key(server: bool) -> PKey<Private> {
 fn settings() -> Settings {
     let raw = |server| key(server).raw_public_key().unwrap().try_into().unwrap();
     Settings {
+        #[cfg(all(windows, feature = "windows-client-auth"))]
+        client_auth: Default::default(),
+        #[cfg(all(windows, feature = "windows-client-auth"))]
+        win_keys: Default::default(),
         route: None,
         ping: Rc::default(),
         sftp_pipeline: None,
@@ -103,12 +107,18 @@ fn negotiated_ping_survives_rekey_and_keeps_channel_data_in_order() {
         let cfg = settings();
         let mut wire = Transport::new(port, &cfg, false);
         wire.handshake().await?;
-        assert_eq!(cfg.ping.borrow_mut().request(b"probe", 1000), Err(Error::Service));
+        assert_eq!(
+            cfg.ping.borrow_mut().request(b"probe", 1000),
+            Err(Error::Service)
+        );
         assert_eq!(wire.receive().await?, [52]);
         wire.authenticated_client();
         assert!(wire.extensions.agent && wire.extensions.ping);
         cfg.ping.borrow_mut().request(b"probe", 30000)?;
-        assert_eq!(cfg.ping.borrow_mut().request(b"other", 1000), Err(Error::Invalid));
+        assert_eq!(
+            cfg.ping.borrow_mut().request(b"other", 1000),
+            Err(Error::Invalid)
+        );
         cfg.rekey_requested.set(true);
         wire.send(&[94, 1]).await?;
         assert_eq!(crate::connection::next(&mut wire).await?, [94, 2]);
@@ -305,3 +315,114 @@ fn queue_keeps_order_and_boundaries() {
     assert!(queue.pop().is_none());
     assert_eq!(queue.push(&vec![0; QUEUE_BASE]), Err(Error::Protocol));
 }
+
+/// A client session whose scripted server sends `banners` and then refuses publickey.
+fn banner_then_refusal(banners: &'static [&'static [u8]]) -> (End, End) {
+    let port = Port::default();
+    let task_port = port.clone();
+    let client = End {
+        session: Session::for_test(
+            port,
+            Box::pin(async move { crate::connection::run(task_port, settings(), false).await }),
+        ),
+        server: false,
+        inbox: VecDeque::new(),
+        result: None,
+    };
+    let server = end(true, move |port| async move {
+        let cfg = settings();
+        let mut wire = Transport::new(port, &cfg, true);
+        wire.handshake().await?;
+        assert_eq!(
+            wire.receive().await?,
+            crate::connection::tagged(5, b"ssh-userauth")
+        );
+        wire.send(&crate::connection::tagged(6, b"ssh-userauth"))
+            .await?;
+        assert_eq!(wire.receive().await?[0], 50);
+        for text in banners {
+            let mut banner = vec![53];
+            crate::wire::string(&mut banner, text);
+            crate::wire::string(&mut banner, b"");
+            wire.send(&banner).await?;
+        }
+        let mut failure = crate::connection::tagged(51, b"publickey");
+        failure.push(0);
+        wire.send(&failure).await?;
+        Ok(0)
+    });
+    (client, server)
+}
+
+fn banner_of(session: &Session) -> Option<Vec<u8>> {
+    let (data, length) = session.auth_banner();
+    (!data.is_null()).then(|| unsafe { std::slice::from_raw_parts(data, length) }.to_vec())
+}
+
+#[test]
+fn auth_banner_remains_available_after_refusal() {
+    let (mut client, mut server) =
+        banner_then_refusal(&[b"Authorized use only\n", b"Second notice\n"]);
+    assert_eq!(
+        run(&mut client, &mut server),
+        (Some(Error::Auth as i32), Some(0))
+    );
+    assert_eq!(
+        banner_of(&client.session).as_deref(),
+        Some(&b"Authorized use only\nSecond notice\n"[..])
+    );
+    // Further polls report the outcome and keep the text.
+    assert_eq!(client.session.poll_event().0, Error::Auth as i32);
+    assert_eq!(
+        banner_of(&client.session).as_deref(),
+        Some(&b"Authorized use only\nSecond notice\n"[..])
+    );
+}
+
+#[test]
+fn auth_banner_is_empty_without_server_text() {
+    let (mut client, mut server) = banner_then_refusal(&[]);
+    assert_eq!(
+        run(&mut client, &mut server),
+        (Some(Error::Auth as i32), Some(0))
+    );
+    assert_eq!(client.session.auth_banner(), (std::ptr::null(), 0));
+}
+
+#[test]
+fn auth_banner_pointer_survives_stop() {
+    let (mut client, mut server) = banner_then_refusal(&[b"Notice before stop\n"]);
+    while client.session.auth_banner().1 == 0 {
+        assert!(client.step(&mut server) | server.step(&mut client));
+    }
+    let (data, length) = client.session.auth_banner();
+    client.session.stop(Error::Cancelled as i32).unwrap();
+    // stop keeps the buffer that the borrowed pointer refers to.
+    assert_eq!(client.session.auth_banner(), (data, length));
+    assert_eq!(
+        unsafe { std::slice::from_raw_parts(data, length) },
+        b"Notice before stop\n"
+    );
+    assert_eq!(client.session.poll_event().0, Error::Cancelled as i32);
+}
+
+#[test]
+fn software_version_and_buffer_state_are_consistent() {
+    let name = std::str::from_utf8(IDENT).unwrap();
+    assert!(name.starts_with("SSH-2.0-HotStone_"));
+    assert!(!name["SSH-2.0-".len()..].contains('-'));
+    assert_eq!(ident(), IDENT);
+    for server in [false, true] {
+        let cfg = settings();
+        let mut wire = Transport::new(Port::default(), &cfg, server);
+        assert!(!wire.has_buffered());
+        wire.pending.bytes.push_back(1);
+        assert!(wire.has_buffered());
+        assert_eq!(wire.pending.bytes.pop_front(), Some(1));
+        assert!(!wire.has_buffered());
+    }
+}
+
+#[cfg(all(windows, feature = "windows-client-auth"))]
+#[path = "windows_auth_tests.rs"]
+mod windows_auth_tests;

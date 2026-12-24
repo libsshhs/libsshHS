@@ -4,7 +4,10 @@ The parser cannot choose a replayable session id: the signing transcript must
 include the broker's fresh KEXINIT cookie. Only the broker owns the signing key.
 No native transport code runs inside this verifier.
 """
+import fcntl
 import hashlib
+import stat
+from login_keys import SK_ALGORITHM, SecurityKey
 import hmac
 import os
 import struct
@@ -56,8 +59,46 @@ def key_blob(key):
     return ssh_string(b'ssh-ed25519') + ssh_string(key)
 
 
+def record_counter(directory, key, counter):
+    """Serialize checks across brokers. A zero-only authenticator has no counter."""
+    from setup_system import write
+    name = "fido2-" + hashlib.sha256(key.blob).hexdigest() + ".counter"
+    path = directory / name
+    fd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise PermissionError("Untrusted security key state directory")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            stream = os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb")
+        except FileNotFoundError:
+            previous = 0
+        else:
+            with stream:
+                info = os.fstat(stream.fileno())
+                data = stream.read(5)
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or info.st_uid != os.geteuid() or info.st_mode & 0o077 or len(data) != 4):
+                    raise PermissionError("Invalid security key counter file")
+                previous = int.from_bytes(data, "big")
+        if previous and counter <= previous:
+            raise PermissionError("Security key counter did not advance")
+        if counter:
+            write(path, counter.to_bytes(4, "big"), 0o600)
+    finally:
+        os.close(fd)
+
+
 class AuthGuard:
-    def __init__(self, user, login_public, host_key, account_check, *, timeout=20, clock=time.monotonic):
+    def __init__(self, user, login_public, host_key, account_check, *, timeout=20, clock=time.monotonic,
+                 security_key=None, counter_directory=None):
+        if security_key is not None and (not isinstance(security_key, SecurityKey)
+                                         or security_key.raw != login_public or counter_directory is None):
+            raise ValueError("Invalid security key configuration")
+        self.security_key = security_key
+        self.counter_directory = counter_directory
+        self.pending_counter = None
         if not isinstance(host_key, Ed25519PrivateKey) or len(login_public) != 32:
             raise ValueError('Separate Ed25519 host and login keys required')
         if hmac.compare_digest(raw_public(host_key.public_key()), login_public):
@@ -121,6 +162,16 @@ class AuthGuard:
             self.session_id = digest
         return self.host_key.sign(digest)
 
+    def counter_hint(self, data):
+        # The sandbox can request a proof. It can never advance the persisted
+        # counter or authorize a session by sending this event.
+        self.check_deadline()
+        if (self.security_key is None or self.authenticated or self.session_id is None
+                or self.pending_counter is not None or len(data) != 4):
+            raise PermissionError("Unexpected security key counter")
+        self.pending_counter = data
+        return b'\x01'
+
     def authenticate(self, encoded):
         self.check_deadline()
         if self.authenticated or self.session_id is None:
@@ -133,24 +184,38 @@ class AuthGuard:
         fields.end()
         if not hmac.compare_digest(session_id, self.session_id):
             raise PermissionError('Authentication is for a different connection')
+        sk = self.security_key
+        algorithm = SK_ALGORITHM if sk is not None else b'ssh-ed25519'
+        blob = sk.blob if sk is not None else key_blob(self.login_public)
         fields = Fields(request, 2048)
         if (fields.byte() != 50 or fields.string(256) != self.user
                 or fields.string(32) != b'ssh-connection'
                 or fields.string(32) != b'publickey' or fields.byte() != 1
-                or fields.string(32) != b'ssh-ed25519'
-                or not hmac.compare_digest(fields.string(128), key_blob(self.login_public))):
+                or fields.string(32) != algorithm
+                or not hmac.compare_digest(fields.string(128), blob)):
             raise PermissionError('Authentication request does not match the configured account and key')
         fields.end()
         fields = Fields(encoded_signature, 128)
-        if fields.string(32) != b'ssh-ed25519':
+        if fields.string(32) != algorithm:
             raise PermissionError('Unexpected user signature algorithm')
         signature = fields.string(64)
+        signed = ssh_string(session_id) + request
+        if sk is not None:
+            flags = fields.byte()
+            count = bytes(fields.byte() for _ in range(4))
+            if flags & 5 != 5 or flags & 0xc0 or self.pending_counter != count:
+                raise PermissionError("Security key presence, verification or counter missing")
+            signed = (hashlib.sha256(sk.application).digest() + bytes([flags]) + count
+                      + hashlib.sha256(signed).digest())
         fields.end()
         if len(signature) != 64:
             raise PermissionError('Invalid user signature length')
-        Ed25519PublicKey.from_public_bytes(self.login_public).verify(signature, ssh_string(session_id) + request)
+        Ed25519PublicKey.from_public_bytes(self.login_public).verify(signature, signed)
         self.account_check()
         self.check_deadline()
+        if sk is not None:
+            record_counter(self.counter_directory, sk, int.from_bytes(count, "big"))
+            self.check_deadline()
         self.authenticated = True
         return b'\x01'
 

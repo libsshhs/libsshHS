@@ -108,7 +108,11 @@ fn drive(c: &mut Endpoint, s: &mut Endpoint, seed: u32, stop_at: Option<usize>) 
         if Some(turn) == stop_at {
             for role in [c, s] {
                 role.session.stop(Error::Cancelled as i32).unwrap();
-                let expected = if role.done { 0 } else { Error::Cancelled as i32 };
+                let expected = if role.done {
+                    0
+                } else {
+                    Error::Cancelled as i32
+                };
                 assert_eq!(role.session.poll_event().0, expected);
             }
             return;

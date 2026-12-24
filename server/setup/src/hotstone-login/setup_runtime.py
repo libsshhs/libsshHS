@@ -8,7 +8,6 @@ from datetime import datetime, timezone
 import os
 from pathlib import Path
 import shlex
-import signal
 import subprocess
 import threading
 import termios
@@ -49,7 +48,7 @@ class Execution:
             self.log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             fd = os.open(self.log_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             self._stream = os.fdopen(fd, "w", encoding="utf-8")
-        self.log("HotStone installer preview 11 | " + datetime.now(timezone.utc).isoformat())
+        self.log("HotStone installer preview 12-5 | " + datetime.now(timezone.utc).isoformat())
 
     def log(self, text):
         # Terminal control characters from subprocess output are not interpreted.

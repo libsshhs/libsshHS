@@ -326,7 +326,9 @@ impl<'a> Transport<'a> {
     pub(crate) fn due(&self) -> bool {
         self.cfg.rekey_requested.get()
             || self.tx_bytes.max(self.rx_bytes) >= self.cfg.policy.rekey_bytes
-            || self.keys_installed.is_some_and(|start| start.elapsed() >= MAX_KEY_AGE)
+            || self
+                .keys_installed
+                .is_some_and(|start| start.elapsed() >= MAX_KEY_AGE)
     }
     pub async fn send(&mut self, msg: &[u8]) -> Result<()> {
         if self.due() {
@@ -357,7 +359,10 @@ impl<'a> Transport<'a> {
         };
         if msg[0] == 20 {
             self.exchange(Some(msg)).await?;
-        } else if self.keys_installed.is_some_and(|start| start.elapsed() >= MAX_KEY_AGE) {
+        } else if self
+            .keys_installed
+            .is_some_and(|start| start.elapsed() >= MAX_KEY_AGE)
+        {
             // A host read can have been pending for an hour. Rekey before delivery.
             self.pending.push(&msg)?;
             self.exchange(None).await?;
@@ -503,12 +508,77 @@ impl<'a> Transport<'a> {
         };
         self.disconnect(error, code, text).await;
     }
+    async fn verify_host(
+        &mut self,
+        initial: bool,
+        _algorithm: &[u8],
+        host: Vec<u8>,
+        signature: Vec<u8>,
+        h: &[u8],
+    ) -> Result<()> {
+        #[cfg(all(windows, feature = "windows-client-auth"))]
+        if let Some(rsa) = &self.cfg.win_keys.host {
+            rsa.verify(_algorithm, &host, h, &signature)?;
+            if initial {
+                self.port.ask(Kind::Trust, host, 0).await;
+            }
+            return Ok(());
+        }
+        let public = if let Some(authority) = &self.cfg.host_authority {
+            authority.verify_host(&host, &self.cfg.revoked_certificates)?
+        } else {
+            let mut hk = Fields(&host);
+            hk.expect(HOST)?;
+            let key = hk.string()?;
+            hk.end()?;
+            key
+        };
+        let mut f = Fields(&signature);
+        f.expect(HOST)?;
+        let sig = f.string()?;
+        f.end()?;
+        verify(public, h, sig)?;
+        if initial && self.cfg.agent_forward {
+            let mut binding = vec![27]; // SSH_AGENTC_EXTENSION, PROTOCOL.agent.
+            string(&mut binding, b"session-bind@openssh.com");
+            string(&mut binding, &host);
+            string(&mut binding, h);
+            string(&mut binding, &signature);
+            binding.push(1); // Forwarded connection.
+            self.agent_binding = binding;
+        }
+        if self.cfg.host_authority.is_some() && !initial {
+            // The application approved this certificate. A rekey may not replace it.
+            if self.host_pin.as_deref() != Some(&host) {
+                return Err(Error::ChangedHost);
+            }
+        } else if self.cfg.host_authority.is_some() {
+            self.host_pin = Some(host.clone());
+            if self.port.ask(Kind::HostCertificate, host, 1).await != [1] {
+                return Err(Error::Certificate);
+            }
+        } else if !self.cfg.host_known {
+            return Err(Error::UnknownHost);
+        } else if public != self.cfg.host_key {
+            return Err(Error::ChangedHost);
+        } else if initial {
+            self.port.ask(Kind::Trust, public.to_vec(), 0).await;
+        }
+        Ok(())
+    }
+
     async fn exchange_inner(&mut self, received: Option<Vec<u8>>) -> Result<()> {
         let initial = self.id.is_empty();
         let host_algorithm = if self.cfg.host_authority.is_some() {
             ED25519_CERT
         } else {
             HOST
+        };
+        #[cfg(all(windows, feature = "windows-client-auth"))]
+        let host_algorithm = if self.cfg.win_keys.host.is_some() {
+            crate::windows_keys::HOST_OFFER
+        } else {
+            host_algorithm
         };
         let mut policy = self.cfg.policy;
         if !initial && !self.strict {
@@ -534,6 +604,11 @@ impl<'a> Transport<'a> {
                     _ => return Err(Error::Protocol),
                 }
             }
+        };
+        #[cfg(all(windows, feature = "windows-client-auth"))]
+        let host_algorithm = match &self.cfg.win_keys.host {
+            Some(rsa) => rsa.select(&peer)?,
+            None => host_algorithm,
         };
         let suite = select_for_host(policy, &peer, self.server, initial, host_algorithm)?;
         if initial {
@@ -584,46 +659,8 @@ impl<'a> Transport<'a> {
             string(&mut msg, &key_blob(&sig));
             self.write_packet(&msg).await?;
         } else {
-            let public = if let Some(authority) = &self.cfg.host_authority {
-                authority.verify_host(&host, &self.cfg.revoked_certificates)?
-            } else {
-                let mut hk = Fields(&host);
-                hk.expect(HOST)?;
-                let key = hk.string()?;
-                hk.end()?;
-                key
-            };
-            let mut f = Fields(&signature);
-            f.expect(HOST)?;
-            let sig = f.string()?;
-            f.end()?;
-            verify(public, &h, sig)?;
-            if initial && self.cfg.agent_forward {
-                let mut binding = vec![27]; // SSH_AGENTC_EXTENSION, PROTOCOL.agent.
-                string(&mut binding, b"session-bind@openssh.com");
-                string(&mut binding, &host);
-                string(&mut binding, &h);
-                string(&mut binding, &signature);
-                binding.push(1); // Forwarded connection.
-                self.agent_binding = binding;
-            }
-            if self.cfg.host_authority.is_some() && !initial {
-                // The application approved this certificate. A rekey may not replace it.
-                if self.host_pin.as_deref() != Some(&host) {
-                    return Err(Error::ChangedHost);
-                }
-            } else if self.cfg.host_authority.is_some() {
-                self.host_pin = Some(host.clone());
-                if self.port.ask(Kind::HostCertificate, host, 1).await != [1] {
-                    return Err(Error::Certificate);
-                }
-            } else if !self.cfg.host_known {
-                return Err(Error::UnknownHost);
-            } else if public != self.cfg.host_key {
-                return Err(Error::ChangedHost);
-            } else if initial {
-                self.port.ask(Kind::Trust, public.to_vec(), 0).await;
-            }
+            self.verify_host(initial, host_algorithm, host, signature, &h)
+                .await?;
         }
         if initial {
             self.id = h.clone()
@@ -647,7 +684,10 @@ impl<'a> Transport<'a> {
             self.first_after_keys = !self.server;
             if suite.ext_info_client {
                 self.advertised_ping = true;
-                self.write_packet(&crate::extensions::Extensions::packet(self.cfg.agent_forward)).await?;
+                self.write_packet(&crate::extensions::Extensions::packet(
+                    self.cfg.agent_forward,
+                ))
+                .await?;
             }
         }
         self.keys_installed = Some(Instant::now());
@@ -675,7 +715,9 @@ impl<'a> Transport<'a> {
 }
 pub(crate) fn valid_ed25519_key(raw: &[u8]) -> bool {
     use curve25519_dalek::edwards::CompressedEdwardsY;
-    let Ok(bytes) = <[u8; 32]>::try_from(raw) else { return false };
+    let Ok(bytes) = <[u8; 32]>::try_from(raw) else {
+        return false;
+    };
     let encoded = CompressedEdwardsY(bytes);
     encoded.decompress().is_some_and(|point| {
         point.compress() == encoded && !point.is_small_order() && point.is_torsion_free()

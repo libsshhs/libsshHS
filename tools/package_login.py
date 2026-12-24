@@ -16,7 +16,8 @@ REL = "0.12.0-beta.4"
 APP = "0.1.0~preview.1-3"
 OUT = ROOT / "output" / "login"
 BINDING = ROOT / "bindings/python/libsshhs.py"
-CLIENT_FILES = [CLIENT / name for name in ("hotstone.py", "file_transfer.py", "login_keys.py", "hotstone_console.py")]
+CLIENT_FILES = [CLIENT / name for name in ("hotstone.py", "file_transfer.py", "login_keys.py", "hotstone_console.py",
+                                          "login_banner.txt")]
 CLIENT_FILES += [BINDING]
 SERVER_FILES = [SERVER / name for name in ("hotstone_logind.py", "channel.py", "enroll.py", "listener_config.py", "sftp_service.py")]
 SERVER_FILES += [SERVER.parent / "examples/sftp_root.py", SERVER.parent / "examples/forward_endpoints.py",

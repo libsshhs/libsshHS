@@ -1,7 +1,6 @@
 """Read-only final screens. Only the two authenticated remote invocations can switch access."""
 from datetime import datetime, timedelta, timezone
 import ipaddress
-import json
 import subprocess
 
 from setup_i18n import tr
@@ -109,7 +108,7 @@ def pc_login(ui, settings, pins, takeover):
                   f"2. Verify {remote_host(settings)} TCP {settings.port} through the provider console.",
                   pins["host"], "3. Retry only after independently verifying this exact fingerprint."],
             "2": ["1. Check the private key in Window B. Never transfer it to Window A.",
-                  "[B | PowerShell]  Use-HotStoneKey" if windows else "[B | Terminal]  ssh-keygen -l -E sha256 -f ~/.ssh/hotstone-server.pub",
+                  "[B | PowerShell]  Use-HotStoneKey" + (" -Fido2" if getattr(settings, "require_fido2", False) else "") if windows else "[B | Terminal]  ssh-keygen -l -E sha256 -f ~/.ssh/hotstone-server.pub",
                   "2. Press Enter and compare the login fingerprint.", pins["client"]],
             "3": [f"1. Check access from your PC to {remote_host(settings)}, TCP {settings.port}.",
                   "2. Check the firewall and router. Keep Window A open."],
@@ -120,7 +119,7 @@ def pc_login(ui, settings, pins, takeover):
             ui.log_view("\n".join(help_lines[reason]), "Window B    Login help")
 
 
-def _windows_handover(endpoint, fingerprint, clock=""):
+def _windows_handover(endpoint, fingerprint, clock="", *, fido2=False):
     """B has two prompts. Display one action and only for the current server state."""
     confirm = bool(clock)
     lines = (["OpenSSH paused.    TIME LEFT    " + clock,
@@ -140,7 +139,8 @@ def _windows_handover(endpoint, fingerprint, clock=""):
         "   If all match, answer both prompts in B. Press Enter after each answer.",
         "[B | PowerShell]  Y",
         "[B | PowerShell]  " + ("CONFIRM" if confirm else "SWITCH"),
-        "   Unlock the key. If sudo asks, type your Linux password and press Enter.",
+        ("   Unlock the file. Enter the FIDO2 PIN and touch. Use Linux password for sudo."
+         if fido2 else "   Unlock the key. If sudo asks, type your Linux password and press Enter."),
     ]
     if confirm:
         lines += ["4. Wait for 'New HotStone connection confirmed' in B. Return to A.",
@@ -153,6 +153,7 @@ def _windows_handover(endpoint, fingerprint, clock=""):
 
 def handover(ui, settings, pins):
     windows = settings.terminal == "windows"
+    fido2 = getattr(settings, "require_fido2", False)
     endpoint = f"   {settings.user}@{remote_host(settings) or settings.address}   TCP {settings.port}"
     recovery = (
         "1. In Window B, start another verified HotStone login.\n" +
@@ -165,7 +166,7 @@ def handover(ui, settings, pins):
         state, clock = switch_state()
         if state == "prepared":
             ui.page(8, "Start the protected OpenSSH switch",
-                    _windows_handover(endpoint, pins["host"]) if windows else [
+                    _windows_handover(endpoint, pins["host"], fido2=fido2) if windows else [
                 "1. Keep A open and have the provider console ready. No timer is running.",
                 "   This affects other OpenSSH users, jobs and tunnels.",
                 "2. In B return to the local terminal. In A press Enter, then P.",
@@ -193,7 +194,7 @@ def handover(ui, settings, pins):
                 return
         elif state == "pending":
             ui.page(8, "Confirm from a second fresh login",
-                    _windows_handover(endpoint, pins["host"], clock) if windows else [
+                    _windows_handover(endpoint, pins["host"], clock, fido2=fido2) if windows else [
                 "OpenSSH network access is paused.", "TIME LEFT    " + clock,
                 "1. Keep A open. Return to the local terminal in B.",
                 "2. In A press Enter, then P. Copy the full block for a NEW login.",

@@ -133,6 +133,34 @@ class WindowsSessionTests(unittest.TestCase):
                 tty.send(key)
                 self.assertEqual(tty.result()["navigation"], action)
 
+    def test_fido2_terminal_pages_and_hidden_input_fit_80x24(self):
+        for page, command in (('new-sk', 'New-HotStoneKey'), ('existing-sk', 'Use-HotStoneKey')):
+            with self.subTest(page=page), Terminal(
+                    f"from setup_windows import key_page\nresult['key'] = key_page(c, {page!r})") as tty:
+                tty.wait_for("Public sk-ssh-ed25519 line")
+                import re
+                # Command and option have separate syntax colors in the terminal.
+                visible = re.sub(rb"\x1b\[[0-9;]*m", b"", bytes(tty.output))
+                self.assertIn((command + " -Fido2").encode(), visible)
+                self.assertIn(b"Copy-HotStonePublicKey", tty.output)
+                self.assertNotIn(b"scroll text", tty.output)
+                tty.send(b"hidden-marker\r")
+                tty.wait_for("RESULT:")
+                self.assertNotIn(b"hidden-marker", tty.output.split(b"RESULT:")[0])
+                self.assertEqual(tty.result()["key"], "hidden-marker")
+        body = ("from setup_windows import login_page\nfrom types import SimpleNamespace\n"
+                f"login_page(c, SimpleNamespace(destination='192.0.2.42', port=2223, user='thomo', require_fido2=True), {PINS!r}, True)\n"
+                "result['done'] = True")
+        with Terminal(body) as tty:
+            tty.wait_for("R to reload")
+            self.assertIn(b"FIDO2 PIN", tty.output)
+            tty.send(b"\r")
+            tty.wait_for("report success")
+            self.assertIn(b"PIN and touch", tty.output)
+            self.assertNotIn(b"scroll text", tty.output)
+            tty.send(b"\r")
+            self.assertTrue(tty.result()["done"])
+
     def test_actual_key_and_connection_views_fit(self):
         body = ("from setup_windows import key_page\n"
                 "result['key'] = key_page(c, '1')")
@@ -177,6 +205,8 @@ class WindowsSessionTests(unittest.TestCase):
                 self.assertIn(b"Use Copy if needed", screen)
                 self.assertIn(b"[B | PowerShell]", screen)
                 self.assertIn(windows.verifier().encode(), screen)
+                self.assertNotIn(b"Full path", screen)
+                self.assertNotIn(b"Path, Enter", screen)
                 self.assertNotIn(b"putty", screen.lower())
                 tty.send(b"READY\r")
                 self.assertTrue(tty.result()["ready"])
@@ -212,9 +242,61 @@ class WindowsSessionTests(unittest.TestCase):
             tty.send(b"o\r")
             tty.wait_for("Enter for the offline block")
             tty.send(b"\r")
-            tty.wait_for("Full path to windows-session-11-3.txt")
+            tty.wait_for("Full path to windows-session-12-2.txt")
             tty.send(b"READY\r")
             self.assertTrue(tty.result()["ok"])
+
+    def test_default_and_retry_both_download_in_steps_4_and_7(self):
+        for step in (4, 7):
+            body = f"import setup_windows\nsetup_windows.prepare_session(c, {step})\nresult['ok']=True"
+            with self.subTest(step=step), Terminal(body) as tty:
+                tty.wait_for("Enter to show the block")
+                tty.send(b"\r")
+                tty.wait_for("WAIT for [READY]")
+                self.assertIn(windows.verifier().encode(), bytes(tty.output).replace(b"\r", b""))
+                tty.send(b"r\r")
+                offset = tty.wait_for("Enter to retry")
+                tty.send(b"\r")
+                tty.wait_for("WAIT for [READY]", after=offset)
+                screen = bytes(tty.output).replace(b"\r", b"")
+                # Typing R can redraw the previous view. Inspect the new page independently.
+                self.assertIn(windows.verifier().encode(), bytes(tty.output[offset:]).replace(b"\r", b""))
+                self.assertNotIn(b"Full path", screen)
+                tty.send(b"READY\r")
+                self.assertTrue(tty.result()["ok"])
+
+    def test_offline_is_an_explicit_choice_then_enter_restores_download(self):
+        with Terminal("import setup_windows\nsetup_windows.prepare_session(c)\nresult['ok']=True") as tty:
+            tty.wait_for("Enter to show the block")
+            tty.send(b"o\r")
+            tty.wait_for("Enter for the offline block")
+            self.assertIn(windows.SESSION_URL.encode(), tty.output)
+            tty.send(b"\r")
+            tty.wait_for("R for help")
+            self.assertIn(windows.verifier(offline=True).encode(), bytes(tty.output).replace(b"\r", b""))
+            self.assertNotIn(b"GetByteArrayAsync", tty.output)
+            tty.send(b"r\r")
+            offset = tty.wait_for("Enter to retry")
+            tty.send(b"\r")
+            tty.wait_for("WAIT for [READY]", after=offset)
+            self.assertIn(windows.verifier().encode(), bytes(tty.output[offset:]).replace(b"\r", b""))
+            tty.send(b"READY\r")
+            self.assertTrue(tty.result()["ok"])
+
+    def test_fido2_public_line_survives_windows_paste(self):
+        from login_keys import public_line, SecurityKey
+        line = public_line(SecurityKey(bytes(range(32)))).strip()
+        body = ("import setup_windows\n"
+                "from login_keys import login_public, check_login_mode\n"
+                "key = setup_windows.fido_key_page(c,'new-sk')\n"
+                "check_login_mode(login_public(key.encode()), True)\n"
+                "result['ok']=True")
+        for payload in (line, b'\x1b[200~' + line + b'\r\n\x1b[201~'):
+            with Terminal(body) as tty:
+                tty.wait_for("Public sk-ssh-ed25519 line")
+                tty.send(payload + b'\r')
+                self.assertTrue(tty.result()["ok"])
+                self.assertNotIn(line, tty.output)
 
     def test_step7_ctrl_c_does_not_close_a_finished_setup(self):
         body = ("from setup_windows import login_page\nfrom types import SimpleNamespace\n"

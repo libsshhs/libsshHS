@@ -76,6 +76,14 @@ class Library:
             bind("set_forward_endpoint", C.c_int32, ptr, C.c_uint32, C.c_char_p, C.c_size_t, C.c_uint32)
         else:
             bind("add_session", C.c_int32, ptr, C.POINTER(Request), C.c_uint32)
+            try:
+                bind("set_security_key", C.c_int32, ptr, C.c_char_p, C.c_size_t, C.c_uint32)
+            except AttributeError:
+                self.set_security_key = None
+            try:
+                bind("auth_banner", ptr, ptr, C.POINTER(C.c_size_t))
+            except AttributeError:  # Released before the banner accessor; banners stay hidden.
+                self.auth_banner = None
 
     @contextmanager
     def signer(self, private_file, passphrase=b""):
@@ -96,13 +104,20 @@ class Library:
             handle.value = None
 
     def run(self, user, host_public, user_public, read, write, sign, event_handler, *,
-            requests=(), sftp=False, window=65536, policy=None, forward=None):
+            requests=(), sftp=False, window=65536, policy=None, forward=None, banner=None,
+            security_key_application=None):
         """Drive one accepted or connected transport. write delivers the full block.
 
         For client session channels supply Request objects. For a server, accept
         services in event_handler. With sftp=True, dispatch native SFTP events.
         event_handler receives (event number, channel or value, bytes) and returns
         the ABI reply bytes. A new run can use the same Library and another socket.
+        A client may pass banner, which receives each newly arrived part of the
+        server's RFC 4252 authentication banner as raw bytes, also before a refusal
+        is raised. Filter control characters before displaying them.
+        For an Ed25519-SK client, pass the application as bytes. The sign
+        callback must return an SSH SK signature blob. The native client
+        requires both presence and user verification for this mode.
         """
         if len(host_public) != 32 or len(user_public) != 32 or not user or "\0" in user:
             raise ValueError("A username and two 32-byte Ed25519 public keys are required")
@@ -110,6 +125,14 @@ class Library:
             raise ValueError("Session requests belong to a client in session mode")
         if forward is not None and (self.role != "server" or sftp):
             raise ValueError("Supply a forwarding endpoint for a dedicated server transport")
+        if banner is not None and self.role != "client":
+            raise ValueError("Only a client receives authentication banners")
+        sk = security_key_application
+        if sk is not None:
+            if self.role != "client" or self.set_security_key is None:
+                raise ValueError("An SK-capable libsshHS client is required")
+            if not isinstance(sk, bytes) or not sk or b"\0" in sk:
+                raise ValueError("Invalid security key application")
         ctx = self.new()
         if not ctx:
             raise MemoryError("Could not allocate SSH context")
@@ -130,13 +153,23 @@ class Library:
             policy = policy or Policy()
             policy.size = C.sizeof(Policy)
             checked(self.configure(ctx, C.byref(policy)), "configure")
+            if sk is not None:
+                checked(self.set_security_key(ctx, sk, len(sk), 1), "require verified security key")
             service = b"forward" if forward is not None else (b"sftp" if sftp else None)
             cfg = Config(C.sizeof(Config), user.encode(), service,
                          KEY.from_buffer_copy(host_public), KEY.from_buffer_copy(user_public), 1)
             checked(self.start(ctx, C.byref(cfg)), "start")
             event = Event()
+            shown = 0
             while True:
                 kind = self.next(ctx, C.byref(event))
+                if banner is not None and self.auth_banner is not None:
+                    length = C.c_size_t()
+                    data = self.auth_banner(ctx, C.byref(length))
+                    if data and length.value > shown:
+                        part = C.string_at(data + shown, length.value - shown)
+                        shown = length.value
+                        banner(part)
                 if kind == 0:
                     return event.value
                 if kind < 0:
@@ -148,7 +181,9 @@ class Library:
                         raise EOFError("SSH peer closed the connection")
                 elif kind == 2:
                     write(C.string_at(event.data, event.length))
-                elif kind == 3:
+                elif kind in (3, 11):
+                    if kind != (11 if sk is not None else 3):
+                        raise ValueError("Unexpected signing method")
                     answer = sign(C.string_at(event.data, event.length))
                 elif kind != 4:  # TRUST follows cryptographic verification of the configured pin.
                     answer = event_handler(kind, event.value, C.string_at(event.data, event.length))

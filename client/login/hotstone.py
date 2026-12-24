@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from file_transfer import Transfer, download, field, listing, request, upload
-from hotstone_console import Console, raw_terminal
+from hotstone_console import Console, ServerBanner, raw_terminal
 from login_keys import create_file, fingerprint, generate, public_file
 
 if not (HERE / "libsshhs.py").exists():
@@ -91,25 +91,28 @@ def run(args):
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
         # Bound authentication I/O. An authenticated shell may legitimately stay idle.
-        def drive(requests, handler):
+        def drive(requests, handler, raw=False):
             def event(kind, ident, data):
                 sock.settimeout(None)
                 return handler(kind, ident, data)
+            # Like OpenSSH, show the server's authentication banner on stderr.
+            banner = ServerBanner(raw or os.name == "nt")
             library.run(user, host, public, sock.recv, sock.sendall, key.sign, event,
-                        requests=requests or (), sftp=requests is None)
+                        requests=requests or (), sftp=requests is None, banner=banner.show)
 
         if args.action in ("shell", "exec"):
             pty = args.pty
             if pty is None:
                 pty = args.action == "shell" and sys.stdin.isatty() and sys.stdout.isatty()
-            console = Console(sock, pty)
+            login = (config["host"], host, user) if args.action == "shell" else None
+            console = Console(sock, pty, login)
             command = getattr(args, "command", None)
             channel = Request(service=1 if command is None else 2,
                                           argument=command.encode() if command is not None else None,
                                           terminal=(os.environ.get("TERM") or "xterm-256color").encode() if pty else None,
                                           columns=console.size[0], rows=console.size[1])
             with raw_terminal(pty):
-                drive([channel], console.event)
+                drive([channel], console.event, pty)
             return console.status
         if args.action == "get":
             ops = download(args.remote, args.local)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a reproducible private Debian preview and self-checking offline bundle.
+"""Build a reproducible Debian preview and self-checking offline bundle.
 
 Does not install packages, sign artifacts, contact GitHub or run a system service.
 """
@@ -16,10 +16,10 @@ import tarfile
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '0.1.0~preview.11-3'
-NATIVE = 'libsshhs-server1_0.12.0~beta.3+hotstone.2-1_amd64.deb'
-NATIVE_SHA = '9dc47559c0052c905ed6a51a45bb80537ef8f9650c5114b57730c74ddec7bbdb'
-EPOCH = int(datetime(2026, 12, 15, 0, 0, tzinfo=timezone.utc).timestamp())
+VERSION = '0.1.0~preview.12-5'
+NATIVE = 'libsshhs-server1_0.12.0~beta.3+hotstone.3-1_amd64.deb'
+NATIVE_SHA = 'a1ddbe438e69c8cc350625902be2028132c931ea2ffac3c23b2ecbc68f52044f'
+EPOCH = int(datetime(2026, 12, 24, 0, 0, tzinfo=timezone.utc).timestamp())
 
 def sha(path, name='sha256'):
     return hashlib.new(name, path.read_bytes()).hexdigest()
@@ -124,11 +124,11 @@ def build(output):
                         tar.addfile(info, stream)
                 else:
                     tar.addfile(info)
-    result = {'version': VERSION, 'native_version': '0.12.0~beta.3+hotstone.2-1',
+    result = {'version': VERSION, 'native_version': '0.12.0~beta.3+hotstone.3-1',
               'native_sha256': NATIVE_SHA, 'bundle': str(bundle),
               'deb_sha256': sha(app), 'tar_sha256': sha(archive), 'archive': str(archive),
               'source_date_epoch': EPOCH, 'signed': False,
-              'publication': 'private local preview; no published assets modified'}
+              'publication': 'versioned installer and pinned Windows helper, separate from APT'}
     archive.with_name(archive.name + '.sha256').write_text(
         result['tar_sha256'] + '  ' + archive.name + '\n', encoding='ascii')
     (output / 'build-result.json').write_text(json.dumps(result, indent=2) + '\n')

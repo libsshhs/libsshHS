@@ -1,5 +1,4 @@
 """Package/handover race tests: actual unprivileged dpkg, private roots and locks."""
-from contextlib import contextmanager
 import fcntl
 import json
 import os

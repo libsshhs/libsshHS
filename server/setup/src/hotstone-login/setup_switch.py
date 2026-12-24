@@ -6,7 +6,7 @@ from pathlib import Path
 import os
 import time
 
-from setup_config import ACTIVE, STATE, SOCKET, Settings
+from setup_config import ACTIVE, STATE, Settings
 from setup_system import ctl, save, unit_state, restore_unit
 from setup_wizard import local_addresses
 from setup_guidance import connection, status

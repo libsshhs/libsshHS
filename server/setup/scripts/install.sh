@@ -19,7 +19,7 @@ for argument do
         --apply|--config|--config=*) automatic=yes ;;
         --check) check=yes ;;
         -h|--help)
-            printf '%s\n' 'HotStone · Debian 13 amd64 · Preview 11-3' \
+            printf '%s\n' 'HotStone · Debian 13 amd64 · Preview 12-5' \
               './install.sh [--lang de|en] [--plain] [--check | --apply] [--config FILE]' \
               'Interaktiv starten / Start interactively: ./install.sh' \
               'Nur prüfen / Test only: ./install.sh --check' \

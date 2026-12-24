@@ -79,20 +79,24 @@ def main():
     with (tempfile.TemporaryDirectory(dir=build) as probe_dir,
           (build / "provider-build.log").open("w", encoding="utf-8") as log):
         m0.provider(m0.Run(Path(probe_dir), log), prefix)
-    subprocess.run(
-        [
-            "cargo",
-            "build",
-            "--workspace",
-            "--release",
-            "--locked",
-            "--target-dir",
-            str(target),
-        ],
-        cwd=ROOT,
-        env=env,
-        check=True,
-    )
+    # Build each role on its own: one workspace build merges the feature sets and
+    # compiles the client-only Windows authentication into the server library.
+    for role in m0.ROLES:
+        subprocess.run(
+            [
+                "cargo",
+                "build",
+                "--package",
+                f"sshhs-{role}",
+                "--release",
+                "--locked",
+                "--target-dir",
+                str(target),
+            ],
+            cwd=ROOT,
+            env=env,
+            check=True,
+        )
     meta = json.loads(
         subprocess.check_output(
             [
@@ -123,6 +127,8 @@ def main():
                 example_dir.mkdir(exist_ok=True)
                 shutil.copyfile(src / "examples/hotstone-sk-client.py", example_dir / "hotstone-sk-client.py")
                 shutil.copyfile(src / "examples/hotstone-session.py", example_dir / "hotstone-session.py")
+                for name in ("hotstone_console.py", "login_keys.py", "login_banner.txt"):
+                    shutil.copyfile(src / "login" / name, example_dir / name)
                 shutil.copyfile(src / "examples/hotstone-forward.py", example_dir / "hotstone-forward.py")
                 shutil.copyfile(src / "examples/agent_protocol.py", example_dir / "agent_protocol.py")
                 shutil.copyfile(m0.ROLES["server"] / "examples/forward_endpoints.py", example_dir / "forward_endpoints.py")

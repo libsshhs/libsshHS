@@ -117,7 +117,8 @@ async fn session_wait(
         .filter(|c| c.phase == ClientPhase::Active)
         .ok_or(Error::Invalid)?;
     match action {
-        2 if c.directory.is_none() && !c.sent_eof
+        2 if c.directory.is_none()
+            && !c.sent_eof
             && !f.0.is_empty()
             && f.0.len() <= c.send_window.min(c.send_packet) as usize =>
         {
@@ -155,7 +156,9 @@ impl Receiving {
     }
 
     async fn send_directory(&mut self, wire: &mut Transport<'_>) -> Result<()> {
-        let Some(dir) = self.directory.as_mut() else { return Ok(()) };
+        let Some(dir) = self.directory.as_mut() else {
+            return Ok(());
+        };
         while let Some(bytes) = dir.chunk(self.send_window.min(self.send_packet) as usize)? {
             let mut packet = channel(94, self.peer);
             string(&mut packet, &bytes);
@@ -194,12 +197,22 @@ impl Receiving {
     }
 }
 
-pub(crate) async fn client(wire: &mut Transport<'_>, cfg: &Config, allow_agent: bool) -> Result<u32> {
+pub(crate) async fn client(
+    wire: &mut Transport<'_>,
+    cfg: &Config,
+    allow_agent: bool,
+) -> Result<u32> {
     let mut channels = Vec::with_capacity(cfg.requests.len());
-    let mut agent = if allow_agent && wire.port.ask(Kind::AgentConsent, Vec::new(), 1).await == [1] {
+    let mut agent = if allow_agent && wire.port.ask(Kind::AgentConsent, Vec::new(), 1).await == [1]
+    {
         Some(crate::forwarding::ClientAgent::default())
-    } else { None };
-    wire.grant(cfg.requests.len() * cfg.window as usize + usize::from(agent.is_some()) * crate::subsystem::WINDOW as usize);
+    } else {
+        None
+    };
+    wire.grant(
+        cfg.requests.len() * cfg.window as usize
+            + usize::from(agent.is_some()) * crate::subsystem::WINDOW as usize,
+    );
     for id in 0..cfg.requests.len() {
         let mut open = tagged(90, b"session");
         for n in [id as u32, cfg.window, PACKET] {
@@ -219,10 +232,14 @@ pub(crate) async fn client(wire: &mut Transport<'_>, cfg: &Config, allow_agent: 
         });
     }
     while channels.iter().any(|c| c.phase != ClientPhase::Done) {
-        for c in channels.iter_mut().filter(|c| c.directory.is_some() && c.phase == ClientPhase::Active && !c.eof && !c.sent_eof) {
+        for c in channels.iter_mut().filter(|c| {
+            c.directory.is_some() && c.phase == ClientPhase::Active && !c.eof && !c.sent_eof
+        }) {
             c.send_directory(wire).await?;
         }
-        let owes_credit = channels.iter().any(|c| c.phase == ClientPhase::Active && c.available < cfg.window);
+        let owes_credit = channels
+            .iter()
+            .any(|c| c.phase == ClientPhase::Active && c.available < cfg.window);
         if agent.is_some() && owes_credit && !wire.due() {
             // Give the host a chance to release a paused exec channel while
             // the forwarding adapter is also servicing its local endpoint.
@@ -232,12 +249,20 @@ pub(crate) async fn client(wire: &mut Transport<'_>, cfg: &Config, allow_agent: 
                 let id = f.number()? as usize;
                 let amount = f.number()?;
                 f.end()?;
-                channels.get_mut(id).ok_or(Error::Invalid)?.release(wire, amount, cfg.window).await?;
+                channels
+                    .get_mut(id)
+                    .ok_or(Error::Invalid)?
+                    .release(wire, amount, cfg.window)
+                    .await?;
                 continue;
             }
         }
         let msg = if let Some(a) = &mut agent {
-            let peers: Vec<_> = channels.iter().filter(|c| !matches!(c.phase, ClientPhase::Opening | ClientPhase::Done)).map(|c| c.peer).collect();
+            let peers: Vec<_> = channels
+                .iter()
+                .filter(|c| !matches!(c.phase, ClientPhase::Opening | ClientPhase::Done))
+                .map(|c| c.peer)
+                .collect();
             a.next(wire, &peers).await?
         } else if let Some(msg) = wire.buffered() {
             msg
@@ -280,7 +305,8 @@ pub(crate) async fn client(wire: &mut Transport<'_>, cfg: &Config, allow_agent: 
             let peer = f.number()?;
             let send_window = f.number()?;
             let send_packet = f.number()?.min(PACKET);
-            if send_packet == 0 || agent.as_ref().is_some_and(|a| a.peer_in_use(peer))
+            if send_packet == 0
+                || agent.as_ref().is_some_and(|a| a.peer_in_use(peer))
                 || channels.iter().any(|c| {
                     !matches!(c.phase, ClientPhase::Opening | ClientPhase::Done) && c.peer == peer
                 })
@@ -293,7 +319,9 @@ pub(crate) async fn client(wire: &mut Transport<'_>, cfg: &Config, allow_agent: 
                 return Err(Error::Protocol);
             }
             c.peer = peer;
-            if let Some(a) = &agent { a.request(wire, peer).await?; }
+            if let Some(a) = &agent {
+                a.request(wire, peer).await?;
+            }
             c.send_window = send_window;
             c.send_packet = send_packet;
             let request = &cfg.requests[index];
@@ -513,7 +541,9 @@ impl Sending {
                     && self.phase == ServerPhase::Open =>
             {
                 self.pty = match pty_event(f.0)? {
-                    Some(body) => wire.port.channel(Kind::ChannelPty, self.id, body, 1).await == [1],
+                    Some(body) => {
+                        wire.port.channel(Kind::ChannelPty, self.id, body, 1).await == [1]
+                    }
                     None => false,
                 };
                 self.pty
@@ -655,17 +685,30 @@ pub(super) struct Server<'a> {
 
 impl<'a> Server<'a> {
     pub(super) fn with_config(cfg: &'a Config, forced: Option<&'a [u8]>, permit_pty: bool) -> Self {
-        Self { cfg, forced, permit_pty, channels: Vec::new(), next_id: 0, draining: false }
+        Self {
+            cfg,
+            forced,
+            permit_pty,
+            channels: Vec::new(),
+            next_id: 0,
+            draining: false,
+        }
     }
 
     pub(super) fn peer_in_use(&self, peer: u32) -> bool {
         self.channels.iter().any(|c| c.peer == peer)
     }
 
-    pub(super) async fn produce_one(&mut self, wire: &mut Transport<'_>, cursor: &mut usize) -> Result<bool> {
+    pub(super) async fn produce_one(
+        &mut self,
+        wire: &mut Transport<'_>,
+        cursor: &mut usize,
+    ) -> Result<bool> {
         let n = self.channels.len();
-        if let Some(i) = (0..n).map(|i| (*cursor + i) % n)
-            .find(|&i| self.channels[i].phase == ServerPhase::Producing) {
+        if let Some(i) = (0..n)
+            .map(|i| (*cursor + i) % n)
+            .find(|&i| self.channels[i].phase == ServerPhase::Producing)
+        {
             self.channels[i].produce(wire, self.cfg.interactive).await?;
             *cursor = i + 1;
             Ok(true)
@@ -803,7 +846,9 @@ pub(crate) async fn server(
     }
     let mut server = Server::with_config(cfg, forced.then_some(command), permit_pty);
     let mut agent = allow_agent.then(crate::forwarding::ServerAgent::new);
-    if allow_agent { wire.grant(crate::subsystem::WINDOW as usize + MAX_CHANNELS * cfg.window as usize); }
+    if allow_agent {
+        wire.grant(crate::subsystem::WINDOW as usize + MAX_CHANNELS * cfg.window as usize);
+    }
     let mut cursor = 0;
     loop {
         if server.draining && server.channels.is_empty() {
@@ -822,58 +867,58 @@ pub(crate) async fn server(
             if must_wait && agent.as_ref().is_some_and(|a| a.active()) {
                 agent.as_mut().unwrap().poll(wire).await?
             } else {
-            let reply = wire
-                .port
-                .channel(Kind::ChannelWait, u32::from(must_wait), Vec::new(), 8)
-                .await;
-            match reply.as_slice() {
-                [1] => wire.receive_step().await?,
-                [2] if cfg.interactive && !server.draining => {
-                    server.draining = true;
-                    for c in &mut server.channels {
-                        if c.phase != ServerPhase::Closing {
-                            c.end_output(wire).await?;
-                            wire.send(&channel(97, c.peer)).await?;
-                            c.phase = ServerPhase::Closing;
+                let reply = wire
+                    .port
+                    .channel(Kind::ChannelWait, u32::from(must_wait), Vec::new(), 8)
+                    .await;
+                match reply.as_slice() {
+                    [1] => wire.receive_step().await?,
+                    [2] if cfg.interactive && !server.draining => {
+                        server.draining = true;
+                        for c in &mut server.channels {
+                            if c.phase != ServerPhase::Closing {
+                                c.end_output(wire).await?;
+                                wire.send(&channel(97, c.peer)).await?;
+                                c.phase = ServerPhase::Closing;
+                            }
                         }
+                        None
                     }
-                    None
-                }
-                [] if wire.due() => wire.receive_step().await?,
-                [] if !must_wait => None,
-                bytes if cfg.interactive && bytes.len() == 8 => {
-                    let mut f = Fields(bytes);
-                    let id = f.number()?;
-                    let amount = f.number()?;
-                    let c = server
-                        .channels
-                        .iter_mut()
-                        .find(|c| c.id == id)
-                        .ok_or(Error::Invalid)?;
-                    if !matches!(c.phase, ServerPhase::Producing | ServerPhase::Paused)
-                        || amount == 0
-                        || amount > cfg.window - c.available
-                    {
-                        return Err(Error::Invalid);
+                    [] if wire.due() => wire.receive_step().await?,
+                    [] if !must_wait => None,
+                    bytes if cfg.interactive && bytes.len() == 8 => {
+                        let mut f = Fields(bytes);
+                        let id = f.number()?;
+                        let amount = f.number()?;
+                        let c = server
+                            .channels
+                            .iter_mut()
+                            .find(|c| c.id == id)
+                            .ok_or(Error::Invalid)?;
+                        if !matches!(c.phase, ServerPhase::Producing | ServerPhase::Paused)
+                            || amount == 0
+                            || amount > cfg.window - c.available
+                        {
+                            return Err(Error::Invalid);
+                        }
+                        c.release(wire, amount).await?;
+                        None
                     }
-                    c.release(wire, amount).await?;
-                    None
-                }
-                bytes if bytes.len() == 4 => {
-                    let id = Fields(bytes).number()?;
-                    let c = server
-                        .channels
-                        .iter_mut()
-                        .find(|c| c.id == id)
-                        .ok_or(Error::Invalid)?;
-                    if c.phase != ServerPhase::Paused {
-                        return Err(Error::Invalid);
+                    bytes if bytes.len() == 4 => {
+                        let id = Fields(bytes).number()?;
+                        let c = server
+                            .channels
+                            .iter_mut()
+                            .find(|c| c.id == id)
+                            .ok_or(Error::Invalid)?;
+                        if c.phase != ServerPhase::Paused {
+                            return Err(Error::Invalid);
+                        }
+                        c.phase = ServerPhase::Producing;
+                        None
                     }
-                    c.phase = ServerPhase::Producing;
-                    None
+                    _ => return Err(Error::Invalid),
                 }
-                _ => return Err(Error::Invalid),
-            }
             }
         };
         if let Some(msg) = msg {
@@ -887,17 +932,26 @@ pub(crate) async fn server(
             }
             if let Some(a) = &mut agent {
                 if (91..=100).contains(&msg[0]) && Fields(&msg[1..]).number()? == u32::MAX {
-                    if msg[0] == 91 && server.peer_in_use(Fields(&msg[5..]).number()?) { return Err(Error::Protocol); }
-                    let closed = matches!(msg[0],92|97);
-                    a.dispatch(wire,msg).await?;
-                    if closed { for c in &mut server.channels { c.wake(); } }
+                    if msg[0] == 91 && server.peer_in_use(Fields(&msg[5..]).number()?) {
+                        return Err(Error::Protocol);
+                    }
+                    let closed = matches!(msg[0], 92 | 97);
+                    a.dispatch(wire, msg).await?;
+                    if closed {
+                        for c in &mut server.channels {
+                            c.wake();
+                        }
+                    }
                     continue;
                 }
                 if msg[0] == 90 {
                     let mut f = Fields(&msg[1..]);
                     f.string()?;
                     let peer = f.number()?;
-                    if a.peer_in_use(peer) { refuse_open(wire,peer,1).await?; continue; }
+                    if a.peer_in_use(peer) {
+                        refuse_open(wire, peer, 1).await?;
+                        continue;
+                    }
                 }
                 if msg[0] == 98 {
                     let mut f = Fields(&msg[1..]);
@@ -906,10 +960,19 @@ pub(crate) async fn server(
                     if matches!(name, b"agent-req" | b"auth-agent-req@openssh.com") {
                         let want = f.byte()? != 0;
                         f.end()?;
-                        let c = server.channels.iter_mut().find(|c| c.id == id).ok_or(Error::Protocol)?;
-                        let accepted = c.phase == ServerPhase::Open && !c.agent_permitted && a.permit(wire,id,name).await;
+                        let c = server
+                            .channels
+                            .iter_mut()
+                            .find(|c| c.id == id)
+                            .ok_or(Error::Protocol)?;
+                        let accepted = c.phase == ServerPhase::Open
+                            && !c.agent_permitted
+                            && a.permit(wire, id, name).await;
                         c.agent_permitted |= accepted;
-                        if want { wire.send(&channel(if accepted {99} else {100},c.peer)).await?; }
+                        if want {
+                            wire.send(&channel(if accepted { 99 } else { 100 }, c.peer))
+                                .await?;
+                        }
                         continue;
                     }
                 }
@@ -931,7 +994,10 @@ mod tests {
         assert_eq!(session.server_output_packet(8192), 8192);
         assert_eq!(session.server_output_packet(65536), PACKET);
 
-        let exec = Config { interactive: false, ..session };
+        let exec = Config {
+            interactive: false,
+            ..session
+        };
         assert_eq!(exec.server_output_packet(512), 512);
         assert_eq!(exec.server_output_packet(8192), 1024);
     }

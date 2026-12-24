@@ -32,7 +32,8 @@ pub struct HostAuthority {
 
 impl HostAuthority {
     pub fn new(hostname: &[u8], public_key: [u8; 32]) -> Result<Self> {
-        if !crate::transport::valid_ed25519_key(&public_key) || hostname.is_empty()
+        if !crate::transport::valid_ed25519_key(&public_key)
+            || hostname.is_empty()
             || hostname.len() > 255
             || !hostname
                 .iter()
@@ -85,9 +86,12 @@ fn verify_at<'a>(
     if !revoked.is_empty() {
         let subject = openssl::sha::sha256(&[b"libsshHS revoked key\0".as_slice(), leaf].concat());
         let issuer_serial = openssl::sha::sha256(
-            &[b"libsshHS revoked serial\0".as_slice(), trusted_ca, serial].concat());
+            &[b"libsshHS revoked serial\0".as_slice(), trusted_ca, serial].concat(),
+        );
         if [openssl::sha::sha256(blob), subject, issuer_serial]
-            .iter().any(|digest| revoked.binary_search(digest).is_ok()) {
+            .iter()
+            .any(|digest| revoked.binary_search(digest).is_ok())
+        {
             return Err(Error::Certificate);
         }
     }
@@ -243,7 +247,9 @@ mod tests {
         for digest in [
             openssl::sha::sha256(&fixtures[2]),
             openssl::sha::sha256(&[b"libsshHS revoked key\0".as_slice(), leaf].concat()),
-            openssl::sha::sha256(&[b"libsshHS revoked serial\0".as_slice(), authority, serial].concat()),
+            openssl::sha::sha256(
+                &[b"libsshHS revoked serial\0".as_slice(), authority, serial].concat(),
+            ),
         ] {
             assert!(verify_at(&fixtures[2], authority, user, start, &[digest]).is_err());
         }

@@ -74,30 +74,52 @@ function Assert-PlainFile([string]$Path) {
     }
 }
 
-function Read-PublicLine([string]$Line) {
-    if ($Line -cnotmatch '\Assh-ed25519 (AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43})(?: [^\x00-\x1f\x7f]*)?\z') {
-        throw 'Expected a single Ed25519 public key. Check the key files on this PC.'
+function Read-PublicLine([string]$Line, [switch]$Fido2) {
+    $algorithm = 'ssh-ed25519'
+    if ($Fido2) {
+        $algorithm = 'sk-ssh-ed25519@openssh.com'
+        if ($Line -cnotmatch '\Ask-ssh-ed25519@openssh\.com ([A-Za-z0-9+/]{110}==)(?: [^\x00-\x1f\x7f]*)?\z') {
+            throw 'Choose the Ed25519-SK file you created with New-HotStoneKey -Fido2.'
+        }
+        $blob = $Matches[1]
+        $bytes = [Convert]::FromBase64String($blob)
+        $header = [byte[]](@(0,0,0,26) + [Text.Encoding]::ASCII.GetBytes($algorithm) + @(0,0,0,32))
+        $app = [byte[]](@(0,0,0,12) + [Text.Encoding]::ASCII.GetBytes('ssh:hotstone'))
+        if ($bytes.Length -ne 82 -or [Convert]::ToBase64String($bytes) -cne $blob -or
+            [Convert]::ToBase64String($bytes,0,34) -cne [Convert]::ToBase64String($header) -or
+            [Convert]::ToBase64String($bytes,66,16) -cne [Convert]::ToBase64String($app)) {
+            throw 'Use an Ed25519-SK key created for ssh:hotstone.'
+        }
+    } else {
+        if ($Line -cnotmatch '\Assh-ed25519 (AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43})(?: [^\x00-\x1f\x7f]*)?\z') {
+            throw 'Expected a single Ed25519 public key. Check the key files on this PC.'
+        }
+        $blob = $Matches[1]
+        $bytes = [Convert]::FromBase64String($blob)
+        if ($bytes.Length -ne 51 -or $bytes[18] -ne 32) { throw 'Invalid Ed25519 key size.' }
     }
-    $blob = $Matches[1]
-    $bytes = [Convert]::FromBase64String($blob)
-    if ($bytes.Length -ne 51 -or $bytes[18] -ne 32) { throw 'Invalid Ed25519 key size.' }
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $pin = [Convert]::ToBase64String($sha.ComputeHash($bytes)).TrimEnd('=') }
     finally { $sha.Dispose() }
-    return @{ Public = "ssh-ed25519 $blob"; Fingerprint = "SHA256:$pin" }
+    return @{ Public = "$algorithm $blob"; Fingerprint = "SHA256:$pin" }
 }
 
 function Assert-PublicFile([string]$Path, [string]$Expected) {
     Assert-PlainFile $Path
     $line = [IO.File]::ReadAllText($Path) -creplace '\r?\n\z',''
-    if ((Read-PublicLine $line).Public -cne $Expected) {
+    if ((Read-PublicLine $line -Fido2:($Expected.StartsWith("sk-"))).Public -cne $Expected) {
         throw 'The .pub file does not match the private key. Check the files on this PC.'
     }
 }
 
 function Get-KeyDigest([string]$Path) {
     Assert-PlainFile $Path
-    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try { return [Convert]::ToBase64String($sha.ComputeHash($stream)) }
+        finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
 }
 
 function Assert-Identity {
@@ -132,7 +154,8 @@ function Copy-HotStonePublicKey {
         if ((Get-Clipboard -Raw -ErrorAction Stop) -cne $line) { throw 'Clipboard changed.' }
         Write-Host 'Public key copied to clipboard.'
     } catch {
-        Write-Host 'Clipboard unavailable. Select the entire ssh-ed25519 line in B and use Copy.'
+        $type = $line.Split(' ')[0]
+        Write-Host "Clipboard unavailable. Select the entire $type line in B and use Copy."
     }
     Write-Host '4. Return to Window A. Check which setup screen is open.'
     Write-SetupLine 'A | Setup' 'At the public key field, use Paste once and press Enter.'
@@ -182,6 +205,7 @@ function Assert-EmptyDenied([string]$Directory) {
 }
 
 function New-HotStoneKey {
+    param([switch]$Fido2)
     $script:Identity = $null
     $script:Endpoint = $null
     $folder = $script:KeyDirectory
@@ -189,37 +213,62 @@ function New-HotStoneKey {
     if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
         throw 'Choose a local .ssh folder without a link or junction.'
     }
-    $name = 'hotstone-server'
+    $name = if ($Fido2) { 'hotstone-fido2' } else { 'hotstone-server' }
     while ($true) {
         $target = Join-Path $folder $name
         if (-not ((Test-Entry $target) -or (Test-Entry "$target.pub"))) { break }
         Write-Host "This name is in use. No files were changed.    $target"
         $name = Read-SetupAnswer 'Type USE or a new file name. Enter alone cancels'
         if (-not $name) { return }
-        if ($name -ceq 'USE') { Use-HotStoneKey -Path $target; return }
+        if ($name -ceq 'USE') { Use-HotStoneKey -Path $target -Fido2:$Fido2; return }
         if ($name -cnotmatch '\A[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}\z' -or
             $name -match '\.\z|\.pub\z|^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)') {
             throw 'Use a file name starting with a letter or digit. Leave out the folder and .pub.'
         }
     }
-    Initialize-KeyConsole
-    Write-Host '1. Protect your new login key on this PC. Use 12 to 128 characters.'
+    if ($Fido2) {
+        Write-Host '1. In B, connect your FIDO2 USB key. Leave Window A open.'
+        Write-Host '   Use its existing security key PIN only in the local security prompt.'
+        Write-Host '   Touch the key when it flashes. If unsure of the PIN, cancel.'
+        Write-Host '   At Enter passphrase in B, protect the local key file with a separate'
+        Write-Host '   strong passphrase. Press Enter. Repeat it and press Enter again.'
+    } else {
+        Initialize-KeyConsole
+        Write-Host '1. Protect your new login key on this PC. Use 12 to 128 characters.'
+    }
     $stage = $null
     $first = $null
     $second = $null
     try {
-        do {
-            if ($first) { $first.Dispose() }
-            if ($second) { $second.Dispose() }
-            $first = Read-SetupAnswer 'Enter passphrase' -Secret
-            $second = Read-SetupAnswer 'Repeat passphrase' -Secret
-            $ok = [HotStoneSetup.KeyConsole]::Match($first, $second)
-            if (-not $ok) { Write-Host 'Passphrases must match and contain 12 to 128 printable characters. Try again.' }
-        } until ($ok)
         $stage = New-PrivateFolder $folder
         $key = Join-Path $stage 'key'
-        [void][HotStoneSetup.KeyConsole]::Run($stage, $first, $true)
-        $data = Read-PublicLine ([HotStoneSetup.KeyConsole]::Run($stage, $first, $false))
+        if ($Fido2) {
+            # OpenSSH owns all PIN and file passphrase prompts. Do not pipe any secret.
+            $previous = $env:SSH_ASKPASS_REQUIRE
+            try {
+                $env:SSH_ASKPASS_REQUIRE = 'never'
+                $PSNativeCommandUseErrorActionPreference = $false
+                & $script:Keygen -t ed25519-sk -w internal -O verify-required -O application=ssh:hotstone -f $key
+                if ($LASTEXITCODE -ne 0) {
+                    throw 'FIDO2 setup stopped. Check the USB key and Windows OpenSSH support. No login key was selected.'
+                }
+                Write-Host '   In B, enter the file passphrase once more to check the local key.'
+                $derived = @(& $script:Keygen -y -f $key)
+                if ($LASTEXITCODE -ne 0 -or $derived.Count -ne 1) { throw 'Could not verify the new FIDO2 file.' }
+                $data = Read-PublicLine $derived[0] -Fido2
+            } finally { $env:SSH_ASKPASS_REQUIRE = $previous }
+        } else {
+            do {
+                if ($first) { $first.Dispose() }
+                if ($second) { $second.Dispose() }
+                $first = Read-SetupAnswer 'Enter passphrase' -Secret
+                $second = Read-SetupAnswer 'Repeat passphrase' -Secret
+                $ok = [HotStoneSetup.KeyConsole]::Match($first, $second)
+                if (-not $ok) { Write-Host 'Passphrases must match and contain 12 to 128 printable characters. Try again.' }
+            } until ($ok)
+            [void][HotStoneSetup.KeyConsole]::Run($stage, $first, $true)
+            $data = Read-PublicLine ([HotStoneSetup.KeyConsole]::Run($stage, $first, $false))
+        }
         Assert-EmptyDenied $stage
         Assert-PublicFile "$key.pub" $data.Public
         $digest = Get-KeyDigest $key
@@ -243,14 +292,20 @@ function New-HotStoneKey {
 }
 
 function Use-HotStoneKey {
-    param([string]$Path)
+    param([string]$Path, [switch]$Fido2)
+    $name = if ($Fido2) { 'hotstone-fido2' } else { 'hotstone-server' }
     $script:Identity = $null
     $script:Endpoint = $null
-    Write-Host '1. Choose the private Ed25519 key on this PC. Enter its passphrase here if asked.'
+    if ($Fido2) {
+        Write-Host '1. In B select the local HotStone FIDO2 file. Keep the USB key connected.'
+        Write-Host '   At the file passphrase prompt enter its passphrase, never your PIN.'
+    } else {
+        Write-Host '1. Choose the private Ed25519 key on this PC. Enter its passphrase here if asked.'
+    }
     if (-not $Path) {
-        Write-Host '   Press Enter for .ssh\hotstone-server or supply the full PC path.'
+        Write-Host "   Press Enter for .ssh\$name or supply the full PC path."
         $Path = (Read-SetupAnswer 'Private key path without .pub').Trim().Trim('"')
-        if (-not $Path) { $Path = Join-Path $script:KeyDirectory 'hotstone-server' }
+        if (-not $Path) { $Path = Join-Path $script:KeyDirectory $name }
     }
     if ($Path -notmatch '\A[A-Za-z]:\\[^":%\r\n\x00]+\z' -or $Path -match '\.pub\z|\$\{') {
         throw 'Enter the full local private key path without .pub at the path prompt.'
@@ -263,7 +318,7 @@ function Use-HotStoneKey {
         $output = @(& $script:Keygen -y -f $Path)
     } finally { $env:SSH_ASKPASS_REQUIRE = $previous }
     if ($LASTEXITCODE -ne 0 -or $output.Count -ne 1) { throw 'Could not unlock this key. Run Use-HotStoneKey again.' }
-    $data = Read-PublicLine $output[0]
+    $data = Read-PublicLine $output[0] -Fido2:$Fido2
     Select-Identity $Path $data $digest
 }
 
@@ -322,6 +377,13 @@ function Invoke-PinnedSsh($Target, [string]$Action, [ref]$Status) {
         '-o', 'KbdInteractiveAuthentication=no', '-o', 'UserKnownHostsFile=known_hosts',
         '-i', $script:Identity.Path, '-p', [string]$Target.Port, ($Target.User + '@' + $Target.Server)
     )
+    if ($script:Identity.Public.StartsWith('sk-')) {
+        $options = @('-o', 'PubkeyAcceptedAlgorithms=sk-ssh-ed25519@openssh.com',
+                     '-o', 'SecurityKeyProvider=internal') + $options
+        Write-Host '   In B, enter the file passphrase if asked. Use your security key PIN'
+        Write-Host '   only in the local FIDO prompt. Touch the USB key when it flashes.'
+        Write-Host '   Wait for the server response. Keep Window A open.'
+    }
     if ($Action) {
         if ($Action -cnotin 'switch-openssh', 'confirm') { throw 'Unknown handover action.' }
         $options = @('-tt') + $options + @("sudo hotstone-login-setup --$Action")

@@ -18,7 +18,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 SOURCE = Path(__file__).resolve().parents[1] / "src" / "hotstone-login"
@@ -128,7 +128,6 @@ class InstallerTests(unittest.TestCase):
         self.control = patcher(installer, "ctl", side_effect=self.ctl_call)
         patcher(installer.setup_finish, "unit_rows", return_value=["mock unit"] * 5)
         patcher(installer, "unit_state", side_effect=lambda unit: dict(self.service))
-        patcher(installer, "bound", side_effect=lambda *a: self.service["active"])
         self.restore = patcher(installer, "restore_unit", side_effect=self.restore_call)
         self.user_apply = patcher(installer.setup_users, "apply", side_effect=self.apply_call)
         self.user_finish = patcher(installer.setup_users, "finish", side_effect=self.finish_call)
@@ -146,6 +145,7 @@ class InstallerTests(unittest.TestCase):
         self.reload_service = patcher(installer.setup_service, 'reload', side_effect=lambda *a: self.events.append('reload'))
         self.independent = patcher(installer.setup_recovery_package, 'require_independent_access', return_value={'kind': 'console'})
         import setup_wizard
+        patcher(setup_wizard, "bound", side_effect=lambda *a: self.service["active"])
         patcher(setup_wizard, 'openssh_state', return_value={'ssh.service': {'active': True, 'enabled': 'enabled'}})
         root_public = self.base / "root-host.pub"
         root_public.write_text(self.pins["host_public"] + "\n")
@@ -530,6 +530,28 @@ class InstallerTests(unittest.TestCase):
              patch.object(installer, '_recover') as restore:
             installer.recover()
         restore.assert_called_once_with()
+
+
+
+
+class RestartInstructions(unittest.TestCase):
+    def test_recovery_in_both_languages_and_entry_points(self):
+        previous = installer.get_language()
+        self.addCleanup(installer.set_language, previous)
+        for lang, window, interrupt in (("en", "Window", "Ctrl+C"), ("de", "Fenster", "Strg+C")):
+            installer.set_language(lang)
+            for bundle in (True, False):
+                with self.subTest(lang=lang, bundle=bundle):
+                    lines = installer.wizard_restart(bundle).strip().splitlines()
+                    self.assertIn(window + " A", lines[0])
+                    self.assertIn("Debian", lines[1])
+                    self.assertIn(window + " B", lines[2])
+                    self.assertIn("PowerShell", lines[2])
+                    self.assertIn(interrupt, lines[3])
+                    self.assertIn(window + " A", lines[4])
+                    self.assertEqual(lines[-2], "")
+                    self.assertEqual(lines[-1], "sh ./install.sh --lang " + lang
+                                     if bundle else "sudo hotstone-login-setup")
 
 
 if __name__ == "__main__":

@@ -226,6 +226,74 @@ class WizardTests(unittest.TestCase):
                 self.assertEqual(draft.source, PUBLIC)
                 self.assertTrue(draft.comparison["client"].startswith("SHA256:"))
 
+    def test_keep_fido2_and_decline_switch_to_software(self):
+        from login_keys import public_line, SecurityKey, fingerprint
+        key = SecurityKey(bytes(range(32)))
+        saved = self.base / "key.pub"
+        saved.write_bytes(public_line(key))
+        settings = replace(self.settings, user="alice", authorized_key=saved, require_fido2=True)
+        draft = wizard.Draft(settings, setup_users.AccountPlan("alice", create=False))
+        ui = FakeUI(("choose", "1"), ("choose", "2"), ("ask", ""), ("ask", PUBLIC),
+                    ("yes", True), ("yes", True), ("yes", False),
+                    ("choose", "5"), ("ask", ""), ("yes", True))
+        def inspect(account, settings, source):
+            return {"client": fingerprint(wizard.public_key(source.encode()) if source else key),
+                    "previous": fingerprint(key)}
+        wizard.key_step(ui, draft, inspect)
+        self.assertEqual(ui.questions[1][2]["default"], "5")
+        self.assertIn("[B | PowerShell]  Use-HotStoneKey -Fido2", ui.pages[-2][2])
+        self.assertTrue(draft.settings.require_fido2)
+        self.assertEqual(draft.source, "")
+        self.assertTrue(any("Remove required FIDO2" in str(label) for _,label,_ in ui.questions))
+
+    def test_fido2_new_and_existing_keys_bind_the_reviewed_mode(self):
+        from login_keys import public_line, SecurityKey
+        line = public_line(SecurityKey(bytes(range(32)))).decode().strip()
+        for choice, command in (("3", "New-HotStoneKey"), ("4", "Use-HotStoneKey")):
+            draft = self.new_draft()
+            ui = FakeUI(("choose", "1"), ("choose", choice), ("ask", ""), ("ask", line), ("yes", True))
+            wizard.key_step(ui, draft, None)
+            self.assertTrue(draft.settings.require_fido2)
+            self.assertGreaterEqual(draft.settings.auth_timeout, 90)
+            self.assertEqual(draft.source, line)
+            self.assertIn("[B | PowerShell]  " + command + " -Fido2", ui.pages[-2][2])
+            self.assertTrue(ui.questions[-2][2]["secret"])
+            self.assertIsNone(ui.questions[1][2]["default"])
+            self.assertIn("PIN", " ".join(ui.pages[-2][2]))
+
+    def test_fido2_does_not_accept_ordinary_public_key_or_downgrade(self):
+        from login_keys import public_line, SecurityKey
+        line = public_line(SecurityKey(bytes(range(32)))).decode().strip()
+        draft = self.new_draft()
+        ui = FakeUI(("choose", "1"), ("choose", "3"), ("ask", ""), ("ask", PUBLIC),
+                    ("ask", "M"), ("choose", "2"), ("ask", line), ("choose", "4"), ("ask", line), ("yes", True))
+        wizard.key_step(ui, draft, None)
+        self.assertTrue(draft.settings.require_fido2)
+        self.assertEqual(draft.source, line)
+        self.assertIn("requires a FIDO2 key", str(ui.pages))
+        self.assertEqual(len(ui.notices), 1)
+
+    def test_bad_fido_paste_can_reuse_verified_session_and_credential(self):
+        from login_keys import public_line, SecurityKey, fingerprint
+        key = SecurityKey(bytes(range(32)))
+        line = public_line(key).decode().strip()
+        private = "-----BEGIN OPENSSH PRIVATE KEY----- accidental"
+        draft = self.new_draft()
+        ui = FakeUI(("choose", "1"), ("choose", "3"), ("ask", ""),
+                    ("ask", ""), ("ask", fingerprint(key)), ("ask", private),
+                    ("ask", line[:-8]), ("ask", line), ("yes", True))
+        wizard.key_step(ui, draft, None)
+        self.assertTrue(draft.settings.require_fido2)
+        self.assertEqual(draft.source, line)
+        self.assertEqual(draft.comparison["client"], fingerprint(key))
+        self.assertEqual(len(ui.logs), 1)
+        self.assertEqual(str(ui.pages).count("New-HotStoneKey -Fido2"), 1)
+        self.assertIn("field was empty", str(ui.pages))
+        self.assertIn("That was a fingerprint", str(ui.pages))
+        self.assertIn("Incomplete key", str(ui.pages))
+        self.assertNotIn(private, str(ui.pages + ui.logs + ui.notices))
+        self.assertTrue(all(q[2].get("secret") for q in ui.questions[3:-1]))
+
     def test_windows_rejects_bad_paste_and_unconfirmed_fingerprint_without_reloading(self):
         private = "-----BEGIN OPENSSH PRIVATE KEY----- sensitive data"
         ui = FakeUI(("choose", "1"), ("choose", "1"), ("ask", ""),
