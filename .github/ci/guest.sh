@@ -96,15 +96,18 @@ login_checks "12-4"
 stat -c '%A %U %n' /run/hotstone-login-setup.lock; lock_open && echo "INFO 12-4: another account can take the setup lock"
 hs user -n 'sleep 45; echo survived' > /tmp/long 2>&1 & long=$!
 sleep 2
-check "apt upgrade to 12-5" apt-get install -qy /root/new/hotstone-login_0.1.0~preview.12-5_amd64.deb; tail -n 4 /tmp/step.log
+apt-get install -qy /root/new/hotstone-login_0.1.0~preview.12-5_amd64.deb > /tmp/apt.log 2>&1 && bad "apt refuses to replace running code" || ok "apt refuses to replace running code"; grep -m1 -o "HotStone: running program code must not be replaced" /tmp/apt.log
+check "12-4 still complete" version 12-4
+login_checks "after the refused apt upgrade"
+check "upgrade to 12-5 with its installer" bash -c 'cd /root/new && sh ./install.sh --lang en --apply'
 check "12-5 installed and unchanged" version 12-5
 check "service active after the upgrade" systemctl is-active --quiet hotstone-login.service
-login_checks "after the apt upgrade"
-wait $long; grep -q survived /tmp/long && ok "open session survived the upgrade" || echo "INFO open session ended during the upgrade"
+login_checks "after the upgrade"
+wait $long; grep -q survived /tmp/long && echo "INFO an open session survived the upgrade" || echo "INFO an open session ended during the upgrade"
 check "setup --check" hotstone-login-setup --lang en --check
-check "installer --apply of 12-5 keeps the settings" bash -c 'cd /root/new && sh ./install.sh --lang en --apply'
+check "second --apply keeps the settings" bash -c 'cd /root/new && sh ./install.sh --lang en --apply'
 stat -c '%A %U %n' /run/hotstone-login-setup.lock; lock_open && bad "lock closed to other accounts" || ok "lock closed to other accounts"
-login_checks "after the 12-5 installer"
+login_checks "after the second --apply"
 as "env -u TERM timeout 40 ssh -tt -F none -p 2222 -i ~/k/user -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/k/known alice@127.0.0.1 tty" < /dev/null 2>&1 | grep -q /dev/pts/ && ok "terminal without TERM" || bad "terminal without TERM"
 systemd-analyze security --no-pager hotstone-login.service 2>/dev/null | tail -1
 journalctl -u 'hotstone-login*' --no-pager -p err -q | tail -5
