@@ -6,6 +6,8 @@ SL=$S/lib/libsshhs_server.so.1; CL=$C/lib/libsshhs_client.so.1
 rc=0
 t() { n=$1; shift; if timeout 300 "$@" >"/tmp/ci-$n.log" 2>&1; then echo "PASS $n"; else echo "FAIL $n ($?)"; tail -n 6 "/tmp/ci-$n.log"; rc=1; fi; }
 P="${PY:-python3} -B"
+t abi_surface $P tests/abi_surface.py --client $CL --server $SL
+t server_banner $P tests/login_server_banner.py --library $CL
 t key_import $P tests/m3_key_import.py
 t audit_examples $P tests/audit_examples.py
 t host_identity $P tests/m3_host_identity.py --library $SL

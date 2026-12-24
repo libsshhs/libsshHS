@@ -29,6 +29,7 @@ function Test-Case($name) {
     }
 }
 python -c "import ctypes as C; k=C.WinDLL('kernel32'); k.GetCurrentProcess.restype=C.c_void_p; v=C.c_uint32(); k.GetProcessMitigationPolicy(C.c_void_p(k.GetCurrentProcess()),15,C.byref(v),C.c_size_t(4)); print('Shadow stacks: machine',k.IsUserCetAvailableInEnvironment(0),'process policy',hex(v.value))"
+Test-Case abi_surface tests\abi_surface.py --client $client --server $server
 Test-Case key_import tests\m3_key_import.py
 Test-Case audit_examples tests\audit_examples.py
 Test-Case host_identity tests\m3_host_identity.py --library $server

@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  SOURCE: 4daa6e711f501f63b1a42e9a050a29e0983392ba
+  SOURCE: 38777db7161b3de33b339d9be309a18d6009e040
   RUST: 1.100.1
   CARGO_TERM_COLOR: never
 jobs:
@@ -71,6 +71,10 @@ jobs:
           foreach ($role in 'client', 'server') {
             $dll = "$role\packages\m5\0.12.0-beta.4\windows-x64\bin\sshhs_$role.dll"
             Get-FileHash $dll | Format-List Hash, Path
+            $raw = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes((Resolve-Path $dll)))
+            $found = $raw.Contains('keyboard-interactive')
+            Write-Output "$role  $((Get-Item $dll).Length) bytes, client-only sign-in code: $found"
+            if ($found -ne ($role -eq 'client')) { $missing++ }
             $text = (dumpbin /nologo /headers /loadconfig /imports $dll) -join "`n"
             foreach ($mark in 'High Entropy Virtual Addresses', 'Dynamic base', 'NX compatible', 'Control Flow Guard', 'CF instrumented', 'CET Compatible') {
               $ok = $text -match [regex]::Escape($mark); if (-not $ok) { $missing++ }
@@ -137,7 +141,18 @@ jobs:
         run: runuser -l tester -c 'umask 022; bash /work/.github/ci/linux_tests.sh /work/src'
       - name: Tests of the hotstone-login setup
         if: ${{ !cancelled() }}
-        run: runuser -l tester -c 'umask 022; cd /work/src/server/setup && python3 -B /work/.github/ci/setup_tests.py'
+        run: |
+          cat > /tmp/setup.sh <<'EOF'
+          set -e; umask 022; cd /work/src/server/setup
+          python3 -c 'from urllib.request import urlretrieve; urlretrieve("https://docs.libsshhs.org/guides/hotstone/hotstone-server-setup_0.1.0~preview.12-4_debian13-amd64.tar.gz", "/work/previous.tar.gz")'
+          python3 -B tools/import_release.py /work/previous.tar.gz
+          python3 -B tools/build.py > /work/build.json
+          echo 'b63bea9980c8050299de91249c75ccb47c14c348f5679655861af6bef324160f  dist/hotstone-server-setup_0.1.0~preview.12-5_debian13-amd64.tar.gz' | sha256sum --strict -c -
+          python3 -B /work/.github/ci/setup_tests.py
+          python3 -B tools/preview_windows.py --check
+          cd /work/src; python3 -B tests/installer_contracts.py; python3 -B tests/installer_sftp_adapter.py
+          EOF
+          runuser -l tester -c 'bash /tmp/setup.sh'
       - name: Build, check and install the Debian packages
         if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
         run: |
