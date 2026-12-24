@@ -50,6 +50,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           rustup toolchain install $env:RUST --profile minimal --component clippy --no-self-update
           rustup default $env:RUST
+          rustup override set $env:RUST
           python -m pip install -q asyncssh cryptography
           "OPENSSL_DIR=C:\ossl" >> $env:GITHUB_ENV
           "C:\ossl\bin" >> $env:GITHUB_PATH
@@ -126,6 +127,7 @@ jobs:
           sha256sum --strict --quiet -c SHA256SUMS
           rustup toolchain install $RUST --profile minimal --component clippy
           rustup default $RUST
+          rustup override set $RUST
           EOF
           runuser -l tester -c 'bash /tmp/checkout.sh'
       - name: Clippy without warnings
